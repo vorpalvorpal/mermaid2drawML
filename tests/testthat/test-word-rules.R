@@ -67,9 +67,9 @@ fig_spec <- function(fig) {
     diamond = list(shape = "diamond",
                    prim = prim_poly(list(c(80, 20), c(140, 40), c(80, 60), c(20, 40))),
                    box = c(20, 20, 120, 40), share = 0.5),
-    # w / h = 2.3, adj 25000: the spec gives 0.761
+    # w / h = 2.3, adj 25000: the formula gives 0.761, times 0.98 (A1)
     hexagon = list(shape = "hexagon", prim = hexagon_prim(20, 20, 115, 50, inset = 12.5),
-                   box = c(20, 20, 115, 50), share = 0.761),
+                   box = c(20, 20, 115, 50), share = 0.761 * 0.98),
     cloud = list(shape = "cloud", prim = prim_path("M20,20 L140,20 L140,60 L20,60 Z"),
                  box = c(20, 20, 120, 40), share = NA_real_),
     stop("unknown figure ", fig)
@@ -186,7 +186,7 @@ test_that("W2: a figure with no text rectangle (cloud) never holds its text", {
 
 test_that("W2: a rect label a little wider than its box is tight: merged, unwrapped", {
   spec <- fig_spec("rect")
-  # need = 1.01 * 1.04 * 120 = 1.05 * 120: over the box, within 10 %
+  # the row is 1.04 of the box: not a fit at slack 1.04, within 10 % (no slack)
   doc <- fig_xml(spec, 1.04 * 120)
   expect_equal(text_state(doc), "tight")
   s <- the_wsp(doc)
@@ -200,6 +200,21 @@ test_that("W2: a rect label a little wider than its box is tight: merged, unwrap
   expect_false(it$text[[1]]$wrap)
 })
 
+test_that("W2: rect labels at the new boundaries: 0.95 wrapped, 0.97 and 1.02 and 1.08 tight", {
+  spec <- fig_spec("rect")
+  expect_equal(text_state(fig_xml(spec, 0.95 * 120)), "wrapped")   # 0.95 * 1.04 = 0.988
+  expect_equal(text_state(fig_xml(spec, 0.97 * 120)), "tight")     # 1.009 > 1
+  expect_equal(text_state(fig_xml(spec, 1.02 * 120)), "tight")
+  # the tight test uses the row without slack: 1.08 is tight (1.08 * 1.04 would not be)
+  expect_equal(text_state(fig_xml(spec, 1.08 * 120)), "tight")
+})
+
+test_that("W2: a 115 x 50 hexagon (share 0.746): 0.70 of the width fits, 0.73 is free", {
+  spec <- fig_spec("hexagon")
+  expect_equal(text_state(fig_xml(spec, 0.70 * 115)), "wrapped")   # 0.728 <= 0.746
+  expect_equal(text_state(fig_xml(spec, 0.73 * 115)), "free")      # 0.759 > 0.746
+})
+
 test_that("W2: a rect label more than 10 % over its box is a free text box", {
   doc <- fig_xml(fig_spec("rect"), 1.15 * 120)
   expect_equal(text_state(doc), "free")
@@ -211,13 +226,13 @@ test_that("W2: tightness is for figures whose text rectangle is the box", {
   expect_equal(text_state(fig_xml(spec, 1.04 * avail)), "free")
 })
 
-test_that("W2: the same label fits at slack 1.01 and not with a font override (1.15)", {
+test_that("W2: the same label fits at slack 1.04 and not with a font override (1.15)", {
   spec <- fig_spec("ellipse")
   avail <- 0.707 * 120
-  tw <- 0.92 * avail      # 0.929 of the width at 1.01, 1.058 at 1.15
+  tw <- 0.92 * avail      # 0.957 of the width at 1.04, 1.058 at 1.15
   expect_equal(text_state(fig_xml(spec, tw)), "wrapped")
   expect_equal(text_state(fig_xml(spec, tw, word_font_family = "Segoe UI")), "free")
-  # a scene built directly keeps the 1.01 slack
+  # a scene built directly keeps the 1.04 slack
   items <- build_scene(fig_render(spec, tw))$items
   expect_equal(nrow(texts_of(items)), 0L)
 })
@@ -228,15 +243,15 @@ test_that("W2: font_scale multiplies the slack, with or without a font override"
   tw <- 0.92 * avail
   expect_equal(text_state(fig_xml(spec, tw, font_scale = 1)), "wrapped")
   expect_equal(text_state(fig_xml(spec, tw, font_scale = 1.1)), "free")     # 1.01 * 1.1
-  # smaller text needs less room: 1.05 of the width is too wide at 1.01, fine at 0.909
+  # smaller text needs less room: 1.05 of the width is too wide at 1.04, fine at 0.936
   tw2 <- 1.05 * avail
   expect_equal(text_state(fig_xml(spec, tw2)), "free")
   expect_equal(text_state(fig_xml(spec, tw2, font_scale = 0.9)), "wrapped")
 })
 
-test_that("W2: a rect label that is wrapped at slack 1.01 may be tight or free with a font override", {
+test_that("W2: a rect label that is wrapped at slack 1.04 may be tight or free with a font override", {
   spec <- fig_spec("rect")
-  tw <- 0.95 * 120          # 0.9595 at 1.01, 1.0925 at 1.15: still within 10 % of the box
+  tw <- 0.95 * 120          # 0.988 at 1.04, 1.0925 at 1.15: still within 10 % of the box
   expect_equal(text_state(fig_xml(spec, tw)), "wrapped")
   expect_equal(text_state(fig_xml(spec, tw, word_font_family = "Segoe UI")), "tight")
 })
@@ -358,6 +373,18 @@ test_that("W4: the first row keeps single spacing, later rows are exact at the r
   expect_length(sp, 3L)
   expect_equal(unname(sp[[1]]), c("240", "auto"))
   for (i in 2:3) expect_equal(unname(sp[[i]]), c("360", "exact"), info = as.character(i))
+})
+
+test_that("W4: rows of different heights are spaced by their bottoms", {
+  p <- prim_text(c("name", "v1", "v2"), x = 20, y = 0, w = 60, h = 93)
+  boxes <- list(c(0, 38), c(42.8, 23), c(70, 23))     # top, height
+  for (i in 1:3) p$rows[[i]]$bbox <- list(20, boxes[[i]][[1]], 60, boxes[[i]][[2]])
+  doc <- generic_doc(list(p))
+  sp <- row_spacing(doc)
+  expect_equal(unname(sp[[1]]), c("240", "auto"))
+  # bottoms 38, 65.8, 93: 27.8 and 27.2 px, times 15
+  expect_equal(unname(sp[[2]]), c("417", "exact"))
+  expect_equal(unname(sp[[3]]), c("408", "exact"))
 })
 
 test_that("W4: a one-row text keeps single spacing", {
@@ -494,8 +521,18 @@ test_that("W6: a thin line is still floored at scale 1", {
   expect_equal(line_widths(0.5), 0.75 * 12700)
 })
 
-test_that("W6: at scale 0.25 lines keep their proportions where the floor lifted the thin one", {
-  expect_near(line_widths(c(1, 4), max_scale = 0.25), c(9525, 4 * 9525), tol = 1)
+test_that("W6: at scale 0.25 the thin line is lifted to the floor and the thick one to at most twice it", {
+  # a lifted line is at most twice the floor (A3): 4 px lifts to 3 pt, capped at 1.5 pt
+  expect_near(line_widths(c(1, 4), max_scale = 0.25), c(9525, 2 * 9525), tol = 1)
+})
+
+test_that("W6: at scale 0.5 the 1 px line is lifted to 0.75 pt and the 4 px line to 1.5 pt", {
+  expect_near(line_widths(c(1, 4), max_scale = 0.5), c(9525, 19050), tol = 1)
+})
+
+test_that("W6: a line that plain scaling puts above twice the floor keeps its scaled width", {
+  # 6 px at scale 0.5 is 2.25 pt, above 2 x 0.75
+  expect_near(line_widths(c(1, 6), max_scale = 0.5), c(9525, 28575), tol = 1)
 })
 
 test_that("W6: no line is above its width at scale 1", {

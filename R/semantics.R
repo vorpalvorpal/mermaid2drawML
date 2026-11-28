@@ -18,7 +18,8 @@
 # (Word measures insets from the rectangle, which for most narrow figures is
 # not where the drawing measured them). share NA: the rectangle is off
 # centre, and no text is put in the shape. From the presets' definitions
-# (presetShapeDefinitions.xml).
+# (presetShapeDefinitions.xml). The slanted figures' rectangles come out
+# about 2 % narrower in Word than their formulas give (.slant_share).
 
 # The adjust value `adj`, or the preset's default.
 adj_or <- function(adj, default) if ("adj" %in% names(adj)) adj[["adj"]] else default
@@ -35,23 +36,25 @@ text_rect_round <- function(adj, w, h) {
   c(share = 1 - 0.586 * r / w, offset = 0.293 * r)
 }
 
+.slant_share <- 0.98
+
 text_rect_hexagon <- function(adj, w, h) {
   m <- 50000 * w / min(w, h)
   a <- min(adj_or(adj, 25000), m)
   q <- if (a <= m / 2) 2 + 4 * a / m else 4 + 6 * (a - m / 2) / m
-  c(share = 1 - q / 12, offset = NA_real_)
+  c(share = .slant_share * (1 - q / 12), offset = NA_real_)
 }
 
 text_rect_parallelogram <- function(adj, w, h) {
   m <- 100000 * w / min(w, h)
   a <- min(adj_or(adj, 25000), m)
-  c(share = 1 - (1 + 5 * a / m) / 6, offset = NA_real_)
+  c(share = .slant_share * (1 - (1 + 5 * a / m) / 6), offset = NA_real_)
 }
 
 text_rect_trapezoid <- function(adj, w, h) {
   m <- 50000 * w / min(w, h)
   a <- min(adj_or(adj, 25000), m)
-  c(share = 1 - (2 / 3) * a / m, offset = NA_real_)
+  c(share = .slant_share * (1 - (2 / 3) * a / m), offset = NA_real_)
 }
 
 # ---- the shape registry ------------------------------------------------------

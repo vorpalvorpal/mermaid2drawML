@@ -122,19 +122,23 @@ row_xml <- function(runs, line_twips, align, style, href = NULL) {
 .min_line_twips <- 20
 
 #' The exact line height of each row of a text, twips: NA for the first row
-#' (single spacing) and for a row whose top is not below the previous row's
-#' (or not known); otherwise the distance from the previous row's top
+#' (single spacing) and for a row whose bottom is not below the previous
+#' row's (or not known); otherwise the distance from the previous row's
+#' bottom
 #'
 #' Word's single spacing sets rows closer than Mermaid does (13.9 pt for
 #' 12 pt Trebuchet against Mermaid's 18 pt), so each later row is placed at
-#' Mermaid's pitch, scaled as the text is.
+#' Mermaid's pitch, scaled as the text is. Word sets a row at the bottom of
+#' its exact line, so the pitch is taken between bottoms: rows of different
+#' sizes (a large name over a small value) then sit where Mermaid put them.
 #' @param row_boxes One c(x, y, w, h) per row (px), or NULL when unknown.
 #' @noRd
 row_pitches <- function(row_boxes, n, style) {
-  tops <- if (length(row_boxes) == n) {
-    vapply(row_boxes, function(b) if (length(b) == 4L) b[[2]] else NA_real_, numeric(1))
+  bottoms <- if (length(row_boxes) == n) {
+    vapply(row_boxes, function(b) if (length(b) == 4L) b[[2]] + b[[4]] else NA_real_,
+           numeric(1))
   } else rep(NA_real_, n)
-  gap <- c(NA_real_, diff(tops))[seq_len(n)]
+  gap <- c(NA_real_, diff(bottoms))[seq_len(n)]
   twips <- pmax(.min_line_twips, round(gap * style$scale / .emu_per_twip * style$font_scale))
   ifelse(!is.na(gap) & gap > 0, twips, NA_real_)
 }

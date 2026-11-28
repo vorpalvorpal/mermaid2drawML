@@ -139,7 +139,9 @@
 #                             (NA when the bridge gave none). Merging keeps
 #                             each row's box with its runs, so that the
 #                             emitter can space the rows at Mermaid's pitch
-#                             (top to top) and the fit uses the widest row
+#                             (bottom to bottom: Word sets a row at the
+#                             bottom of its exact line) and the fit uses
+#                             the widest row
 #                   align     "left" | "center" | "right" (w:jc). Several
 #                             texts merged into one shape take the relation
 #                             their rows share (all centred, one left edge,
@@ -205,10 +207,11 @@ build_scene <- function(render, text_slack = .text_slack$measured) {
   )
 }
 
-# How much wider than the browser measured Word sets a text: in the font
-# the browser measured, within 1 % (with kerning on, R/dml_text.R); in a
-# font that replaces it, up to 15 %.
-.text_slack <- list(measured = 1.01, replaced = 1.15)
+# How much wider than the browser measured Word needs a text to be: in the
+# font the browser measured, kerned (R/dml_text.R), Word's widths are within
+# 1 %, but at small sizes it needs about 1 pt more than the advance width;
+# in a font that replaces the browser's, up to 15 %.
+.text_slack <- list(measured = 1.04, replaced = 1.15)
 
 #' The slack for text written in `word_font_family` (NULL: the browser's own
 #' font) at `font_scale`
@@ -259,9 +262,10 @@ scene_unsupported <- function(prims) {
   # A text goes into a shape that covers at least this share of its box: a
   # label may overhang its node a little.
   text_cover = 0.8,
-  # A text this much wider than a full-width figure's text rectangle (an
-  # edge label on its background, a text as wide as its box) is still put
-  # in it, unwrapped: Word then widens the box to the text.
+  # A text whose widest row (without the slack) is at most this much wider
+  # than a full-width figure's text rectangle (an edge label on its
+  # background, a text as wide as its box) is still put in it, unwrapped:
+  # Word then widens the box to the text.
   tight_rel = 1.10,
   # A text is centred on an axis within this share of the shape's side,
   # but at least centre_min_px (rounding) and at most centre_max_px (a large
@@ -1200,7 +1204,8 @@ place_text <- function(text, sbox, across = NULL) {
 #'     must also be centred across, unless the figure says where its
 #'     rectangle lies (a roundRect: the insets are then written from it);
 #'   - tight (`wrap` FALSE: Word keeps the box as wide as the text) when the
-#'     rectangle is the whole box and the text is at most tight_rel wider;
+#'     rectangle is the whole box and its widest row, without the slack, is
+#'     at most tight_rel wider than the rectangle less the insets;
 #'   - otherwise NULL: it stays a text box of its own over the shape.
 #' @noRd
 fit_text <- function(text, sbox, prst, adj, slack = .text_slack$measured) {
@@ -1212,10 +1217,10 @@ fit_text <- function(text, sbox, prst, adj, slack = .text_slack$measured) {
   across <- text$insets[c(1L, 3L)]
   if (!full && is.na(offset) && any(across > 0)) return(NULL)
   insets <- if (is.na(offset)) text$insets else pmax(0, text$insets - offset)
-  need <- widest_row(text) * slack
+  widest <- widest_row(text)
   available <- share * sbox[[3]] - insets[[1]] - insets[[3]]
-  fits <- need <= available
-  if (!fits && !(full && need <= .tolerance$tight_rel * available)) return(NULL)
+  fits <- widest * slack <= available
+  if (!fits && !(full && widest <= .tolerance$tight_rel * available)) return(NULL)
   text$insets <- insets
   text$wrap <- fits
   text

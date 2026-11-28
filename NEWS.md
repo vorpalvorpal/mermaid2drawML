@@ -65,7 +65,8 @@ installed Node.js packages do not match the pinned ones.
   are drawn at 0.75 pt so that they stay visible; the new `min_stroke_pt`
   argument sets that floor. On a diagram shrunk to fit the page, the other
   lines are thickened with the thinnest, so they keep their proportions,
-  but none becomes thicker than at Mermaid's own size.
+  but none is thickened beyond twice the floor or its width at Mermaid's
+  own size.
 
 * Shapes Word has no preset for (double circle, lined and tagged documents,
   odd and flag shapes, stacked rectangles and others) are drawn from their

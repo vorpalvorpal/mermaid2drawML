@@ -49,8 +49,9 @@
 #' @param min_stroke_pt Numeric. Thinnest line drawn, in points (default
 #'   0.75), so that lines stay visible on a shrunk diagram. When the floor
 #'   lifts the diagram's thinnest line, the other lines are thickened in
-#'   proportion, so they keep their widths relative to each other, but no
-#'   line becomes thicker than at Mermaid's own size.
+#'   proportion, so they keep their widths relative to each other, but the
+#'   lift takes no line above twice the floor nor above its width at
+#'   Mermaid's own size.
 #' @param alt_text Character. Alternative text for the drawing. Default
 #'   `NULL`: the diagram's `accDescr`, else its `accTitle`, else none.
 #' @param links How Mermaid's links (`click X href`; web and mail addresses
@@ -225,14 +226,21 @@ stroke_lift <- function(thinnest, scale, min_stroke) {
 #' Flooring every line at `min_stroke` alone would make a 4 px line and a
 #' 1 px one the same on a shrunk diagram. Lines are lifted together by the
 #' factor that brings the thinnest one to the floor, so they keep their
-#' proportions, but none is drawn thicker than at natural size (or at the
-#' drawing's scale, when that is larger): a shrunk diagram's lines never
-#' outgrow the original's.
+#' proportions, but the lift takes none above twice the floor (thick edges
+#' beside small nodes looked heavy) nor above its width at natural size (or
+#' at the drawing's scale, when that is larger). A line thicker than that by
+#' plain scaling keeps its scaled width.
 #' @noRd
 line_emu <- function(w, ctx) {
   s <- ctx$scale
-  max(ctx$min_stroke, min(w * max(s, .emu_per_px), w * s * ctx$stroke_lift))
+  scaled <- w * s
+  lifted <- min(scaled * ctx$stroke_lift, .max_lift_floors * ctx$min_stroke,
+                w * max(s, .emu_per_px))
+  max(ctx$min_stroke, scaled, lifted)
 }
+
+# The lift takes no line above this many times the floor.
+.max_lift_floors <- 2
 
 # Word draws a line end k times max(line width, 2 pt) long and wide: k = 2,
 # 3 and 5 for sm, med and lg. A size is given the class whose drawing it is
