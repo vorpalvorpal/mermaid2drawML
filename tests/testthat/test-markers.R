@@ -259,9 +259,9 @@ test_that("a marker without a viewBox maps content at the units scale alone (seq
                     markers = list(arrowhead = def), viewBox = c(0, 0, 400, 200))
   ln <- lines_of(items)
   expect_near(item_ends(ln)$end, c(273.1, 111), tol = 1e-9)
-  # length 11 / 1.5 = 7.3 and width 10 / 1.5 = 6.7: both large
-  expect_equal(ln$tail_len, "lg")
-  expect_equal(ln$tail_w, "lg")
+  # drawn 11 px along and 10 px across (the class is chosen at emit)
+  expect_equal(ln$tail_len, 11)
+  expect_equal(ln$tail_w, 10)
 })
 
 test_that("strokeWidth units scale the marker by the stroke width", {
@@ -271,8 +271,8 @@ test_that("strokeWidth units scale the marker by the stroke width", {
                     markers = list("flowchart-v2-pointEnd" = def))
   ln <- lines_of(items)
   expect_near(item_ends(ln)$end, c(113, 50), tol = 1e-9)
-  expect_equal(ln$tail_len, "sm")    # 6 / 2 = 3
-  expect_equal(ln$tail_w, "sm")
+  expect_equal(ln$tail_len, 6)       # 10 content units at 0.6
+  expect_equal(ln$tail_w, 6)
 })
 
 test_that("an offset of 0.25 px or less leaves the end alone; a larger negative one shortens", {
@@ -308,11 +308,11 @@ test_that("the last segment of a path moves; a cubic's second control point move
   expect_near(c(last$x1, last$y1), c(50, 10), tol = 1e-9)
 })
 
-test_that("without a definition there is no offset and the size is med", {
+test_that("without a definition there is no offset and the size is unknown", {
   ln <- lines_of(mk_items(list(a_line(marker_end = "flowchart-v2-pointEnd"))))
   expect_near(item_ends(ln)$end, c(110, 50), tol = 1e-9)
-  expect_equal(ln$tail_len, "med")
-  expect_equal(ln$tail_w, "med")
+  expect_equal(ln$tail_len, NA_real_)
+  expect_equal(ln$tail_w, NA_real_)
 })
 
 test_that("a repeated end point does not change the end frame", {
@@ -371,29 +371,32 @@ test_that("a path that repeats its end point gets the same end and marker as the
 
 # -- Sizes ----------------------------------------------------------------------
 
-test_that("every item has head_len, head_w, tail_len and tail_w, default med", {
+# The scene holds each end's drawn size in px; Word's class is chosen at
+# emit, where the page scale and the written line width are known (W5).
+
+test_that("every item has head_len, head_w, tail_len and tail_w, default NA", {
   items <- mk_items(list(prim_rect(10, 10, 40, 20), a_line()))
   for (col in c("head_len", "head_w", "tail_len", "tail_w")) {
     expect_true(col %in% names(items), info = col)
-    expect_equal(items[[col]], c("med", "med"), info = col)
+    expect_equal(items[[col]], c(NA_real_, NA_real_), info = col)
   }
 })
 
-test_that("size classes: r < 3.5 sm, r <= 6 med, above lg", {
+test_that("the drawn size is the marker content at its own scale, whatever the line", {
   size_of <- function(L, stroke_w = 1) {
     ln <- lines_of(mk_items(list(a_line(stroke_w = stroke_w, marker_end = "flowchart-v2-pointEnd")),
                             markers = list("flowchart-v2-pointEnd" = marker_arrow_point(w = L))))
     c(ln$tail_len, ln$tail_w)
   }
-  expect_equal(size_of(3.49), c("sm", "sm"))
-  expect_equal(size_of(3.5), c("med", "med"))
-  expect_equal(size_of(6), c("med", "med"))
-  expect_equal(size_of(6.01), c("lg", "lg"))
-  # thin lines count as 1 px: 5 / max(0.5, 1) = 5
-  expect_equal(size_of(5, stroke_w = 0.5), c("med", "med"))
+  expect_equal(size_of(3.49), c(3.49, 3.49))
+  expect_equal(size_of(3.5), c(3.5, 3.5))
+  expect_equal(size_of(6), c(6, 6))
+  expect_equal(size_of(6.01), c(6.01, 6.01))
+  # userSpaceOnUse: the line's width does not scale it
+  expect_equal(size_of(5, stroke_w = 0.5), c(5, 5))
 })
 
-test_that("length along the path and width across it are classed separately", {
+test_that("length along the path and width across it are recorded separately", {
   def <- marker_def(c(0, 0, 10, 4), refX = 5, refY = 2, w = 10, h = 4, units = "userSpaceOnUse",
                     prims = list(prim_path("M0 0 L10 2 L0 4 z", fill = "#333333")))
   size_of <- function(stroke_w) {
@@ -401,15 +404,15 @@ test_that("length along the path and width across it are classed separately", {
                             markers = list("my-pointEnd" = def)))
     c(len = ln$tail_len, w = ln$tail_w)
   }
-  expect_equal(size_of(1), c(len = "lg", w = "med"))    # 10 and 4
-  expect_equal(size_of(2), c(len = "med", w = "sm"))    # 5 and 2
+  expect_equal(size_of(1), c(len = 10, w = 4))
+  expect_equal(size_of(2), c(len = 10, w = 4))
 })
 
-test_that("a start marker sets head_len and head_w, leaving the tail at med", {
+test_that("a start marker sets head_len and head_w, leaving the tail unknown", {
   ln <- lines_of(mk_items(list(a_line(marker_start = "flowchart-v2-pointStart")),
                           markers = list("flowchart-v2-pointStart" = marker_arrow_point_start())))
-  expect_equal(c(ln$head_len, ln$head_w), c("lg", "lg"))   # 8 px at 1 px
-  expect_equal(c(ln$tail_len, ln$tail_w), c("med", "med"))
+  expect_equal(c(ln$head_len, ln$head_w), c(8, 8))
+  expect_equal(c(ln$tail_len, ln$tail_w), c(NA_real_, NA_real_))
 })
 
 # -- Markers drawn as shapes ----------------------------------------------------
@@ -719,18 +722,19 @@ test_that("a:tailEnd and a:headEnd take w and len from the item's size classes",
   m <- list("flowchart-v2-pointEnd" = marker_arrow_point())
   ln <- end_ln(a_line(marker_end = "flowchart-v2-pointEnd"), m)
   expect_equal(ln$tail, "triangle")
-  expect_equal(c(ln$tail_w, ln$tail_len), c("lg", "lg"))       # 8 px at 1 px
+  expect_equal(c(ln$tail_w, ln$tail_len), c("med", "med"))     # 8 px = 6 pt over 2 pt
   ln <- end_ln(a_line(stroke_w = 3.5, marker_end = "flowchart-v2-pointEnd"), m)
   expect_equal(c(ln$tail_w, ln$tail_len), c("sm", "sm"))       # 8 / 3.5 = 2.3
 
   ln <- end_ln(a_line(marker_start = "flowchart-v2-pointStart"),
                list("flowchart-v2-pointStart" = marker_arrow_point_start()))
-  expect_equal(c(ln$head_w, ln$head_len), c("lg", "lg"))
+  expect_equal(c(ln$head_w, ln$head_len), c("med", "med"))
 
   def <- marker_def(c(0, 0, 10, 4), refX = 5, refY = 2, w = 10, h = 4, units = "userSpaceOnUse",
                     prims = list(prim_path("M0 0 L10 2 L0 4 z", fill = "#333333")))
   ln <- end_ln(a_line(marker_end = "my-pointEnd"), list("my-pointEnd" = def))
-  expect_equal(c(w = ln$tail_w, len = ln$tail_len), c(w = "med", len = "lg"))
+  # 4 px across = 3 pt over 2 pt = 1.5; 10 px along = 7.5 pt over 2 pt = 3.75
+  expect_equal(c(w = ln$tail_w, len = ln$tail_len), c(w = "sm", len = "med"))
 })
 
 test_that("without a definition the ends are written w and len med", {

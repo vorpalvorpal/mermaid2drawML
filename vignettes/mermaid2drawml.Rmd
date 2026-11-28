@@ -190,7 +190,8 @@ they are rendered in one launch, so N diagrams cost about one launch instead
 of N. A character vector is still one diagram. The result is a list; a diagram
 that fails holds its error condition in its slot. `mermaid_to_word()` numbers
 each diagram's shapes on from the previous one's `next_id`.
-`body_add_mermaid()` takes one diagram.
+`body_add_mermaid()` takes a list too: it adds the diagrams in order, each as
+a single call would, and adds nothing if one of them failed.
 
 ```{r several}
 ds <- mermaid_to_word(list(
@@ -302,10 +303,12 @@ their line. Boxes crossed by dividers (class, requirement and ER boxes) are
 stacks of rectangles, one per compartment.
 
 Text sits inside its shape: click a box and type. Each label keeps
-Mermaid's own line breaks and is never re-wrapped; the paragraph is
+Mermaid's own line breaks, one paragraph per line (a long label Mermaid
+wrapped itself included), and is never re-wrapped; the paragraph is
 aligned as Mermaid drew it (a title stays centred, member lists stay left)
 and moved with the text box's insets where it was off centre. Text that
-belongs to no shape, such as an axis title, is a text box of its own.
+belongs to no shape, such as an axis title, is a text box of its own, and
+so is a label wider than its shape's text area (see the limits below).
 
 To restyle the result, pass these to `mermaid_to_word()` or
 `body_add_mermaid()`:
@@ -359,9 +362,18 @@ picks a free id itself.
 - **A browser kept alive between calls** is deferred. Rendering several
   diagrams in one call is the supported way to save launches.
 - **Re-wrapping text.** Labels keep Mermaid's line breaks.
-- **Cropped or letterboxed pictures.** A picture is stretched to the box
-  Mermaid gives it, so one the browser would crop or letterbox comes out
-  distorted. Flowchart image nodes are not affected.
-- **An image node whose picture cannot be loaded** fails the whole diagram
-  with Mermaid's own error; only images inside labels are left out with a
-  warning.
+- **Small arrowheads.** Word cannot draw a line end under 4 pt, so on a
+  diagram scaled far down the arrowheads look large.
+- **Text wider than its shape's text area.** Word sets a shape's text in the
+  shape's text area, which for a circle, diamond or hexagon is narrower than
+  the shape. A label that does not fit it is a separate text box, grouped
+  with its shape.
+- **Links in PDF.** Shape links (`links = "shape"`) do not survive Word's
+  export to PDF. Field links (`links = "field"`) do.
+- **A landscape diagram at the end of a document** is followed by an empty
+  portrait page: that is how a section change at the end of a document
+  behaves. To avoid it, make the whole document landscape with
+  `officer::body_set_default_section()`.
+- **See-through gradients.** Word draws gradient colours opaque, so a
+  gradient's transparency is flattened against white, and the gradient is
+  drawn beneath the shapes beside it.

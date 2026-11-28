@@ -117,7 +117,9 @@ mermaid_to_word <- function(mermaid_code, start_id = 1L, timeout = 120L,
 #' @param extra_args Further arguments for build_diagram_xml().
 #' @noRd
 word_diagram <- function(render, start_id, layout, extra_args) {
-  scene <- build_scene(render)
+  # Whether a label fits its shape depends on the font Word will set it in.
+  slack <- text_slack(extra_args[["word_font_family"]], extra_args[["font_scale"]] %||% 1)
+  scene <- build_scene(render, text_slack = slack)
   orientation <- .layout_orientation(layout, scene$viewbox)
   size <- .content_size(orientation, layout$margins)
   args <- c(list(page_width_in = layout$page_width_in %||% size[["width"]],
@@ -152,7 +154,8 @@ word_diagram <- function(render, start_id, layout, extra_args) {
 #' Add a Mermaid diagram to a Word document
 #'
 #' A convenience wrapper around [mermaid_to_word()] that renders a Mermaid
-#' diagram and inserts it into an `rdocx` document object as editable shapes.
+#' diagram, or a list of them, and inserts it into an `rdocx` document
+#' object as editable shapes.
 #'
 #' When the resolved orientation is landscape, or when `page_margins_in` is
 #' supplied, the diagram gets its own section. Anything already in the document
@@ -163,13 +166,18 @@ word_diagram <- function(render, start_id, layout, extra_args) {
 #' default margins adds no section properties.
 #'
 #' @param doc An `rdocx` object from [officer::read_docx()].
-#' @param mermaid_code Character. Mermaid source of one diagram; a vector of
-#'   lines is joined with newlines.
+#' @param mermaid_code Mermaid source: a character vector, whose lines are
+#'   joined with newlines into one diagram; or a list of such vectors, which
+#'   are rendered in one run of the browser and added in order, each as a
+#'   single call would add it (its own section when it needs one, shape ids
+#'   following on). If any diagram of a list fails to render, the call stops
+#'   with that diagram's error, naming its position, and adds nothing.
 #' @inheritParams mermaid_to_word
 #' @param start_id Integer. Id of the drawing. Default `NULL`, meaning one more
 #'   than the largest id already used by a `wp:docPr` or any `cNvPr` in the
 #'   document body (1 for an empty document), so repeated calls on one document
-#'   never produce duplicate ids. An explicit value is used as given.
+#'   never produce duplicate ids. An explicit value is used as given. For a
+#'   list, the first diagram's id.
 #' @param ... Other arguments passed to [build_diagram_xml()]: `font_scale`,
 #'   `word_font_family`, `align`, `min_stroke_pt`, `alt_text`, `links`,
 #'   `embed_images`. The drawing is placed in line with the text, in its own
@@ -196,26 +204,50 @@ body_add_mermaid <- function(doc, mermaid_code, start_id = NULL,
                              page_width_in = NULL,
                              page_height_in = NULL,
                              ...) {
-  if (is.list(mermaid_code)) {
-    cli::cli_abort(
-      c("{.arg mermaid_code} must be one diagram, not a list.",
-        i = "Use {.fn mermaid_to_word} for several diagrams in one render."),
-      class = "mermaid2drawml_bad_input"
-    )
+  if (is.list(mermaid_code) && length(mermaid_code) == 0L) {
+    cli::cli_abort("{.arg mermaid_code} must hold at least one diagram, not an empty list.",
+                   class = "mermaid2drawml_bad_input")
   }
   orientation <- match.arg(orientation)
   start_id <- start_id %||% .next_free_shape_id(doc)
-  diagram <- mermaid_to_word(mermaid_code,
-                             start_id = as.integer(start_id),
-                             timeout = timeout,
-                             orientation = orientation,
-                             auto_aspect = auto_aspect,
-                             page_margins_in = page_margins_in,
-                             mermaid_config = mermaid_config,
-                             max_scale = max_scale,
-                             page_width_in = page_width_in,
-                             page_height_in = page_height_in,
-                             ...)
+  diagrams <- mermaid_to_word(mermaid_code,
+                              start_id = as.integer(start_id),
+                              timeout = timeout,
+                              orientation = orientation,
+                              auto_aspect = auto_aspect,
+                              page_margins_in = page_margins_in,
+                              mermaid_config = mermaid_config,
+                              max_scale = max_scale,
+                              page_width_in = page_width_in,
+                              page_height_in = page_height_in,
+                              ...)
+  if (!is.list(mermaid_code)) diagrams <- list(diagrams)
+  # Nothing is added unless every diagram rendered.
+  stop_on_failed_diagram(diagrams)
+  invisible(purrr::reduce(diagrams, add_diagram, .init = doc))
+}
+
+#' Stop with the error of the first diagram of a list that failed, naming
+#' its position
+#' @noRd
+stop_on_failed_diagram <- function(diagrams, call = rlang::caller_env()) {
+  failed <- purrr::detect_index(diagrams, function(d) inherits(d, "error"))
+  if (failed == 0L) return(invisible(NULL))
+  err <- diagrams[[failed]]
+  n <- length(diagrams)
+  # The diagram's own classes, so that a caller can still tell a syntax
+  # error from a timeout.
+  own <- setdiff(class(err), c("rlang_error", "error", "condition"))
+  cli::cli_abort(
+    c("Could not render diagram {failed} of {n}.", x = "{conditionMessage(err)}"),
+    class = own, call = call
+  )
+}
+
+#' Add one rendered diagram to a document: in a section of its own when it
+#' is landscape or has margins of its own
+#' @noRd
+add_diagram <- function(doc, diagram) {
   needs_section <- diagram$orientation == "landscape" || !is.null(diagram$margins)
 
   # A section's properties sit at its end, so a diagram with its own layout
@@ -231,8 +263,7 @@ body_add_mermaid <- function(doc, mermaid_code, start_id = NULL,
     doc <- officer::body_end_block_section(
       doc, officer::block_section(.diagram_section(diagram)))
   }
-
-  invisible(doc)
+  doc
 }
 
 #' @export

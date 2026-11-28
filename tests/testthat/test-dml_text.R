@@ -144,12 +144,22 @@ test_that("a classDef text colour reaches w:color", {
 
 # -- Paragraph properties ------------------------------------------------------
 
-test_that("every text paragraph has single spacing, zero indents and a jc", {
+test_that("every text's first paragraph has single spacing, zero indents and a jc", {
   for (nm in c("flowchart-paint", "base-segoe-subgraph",
                "base-segoe-stadium-bold-invisible", "default-theme")) {
     paras <- xfind(fixture_doc(nm), "//w:txbxContent/w:p")
     expect_gt(length(paras), 3L, label = paste0("paragraphs in ", nm))
-    for (p in as.list(paras)) expect_reset_ppr(p, info = nm)
+    firsts <- xfind(fixture_doc(nm), "//w:txbxContent/w:p[1]")
+    for (p in as.list(firsts)) expect_reset_ppr(p, info = nm)
+    # Later rows are spaced exactly at Mermaid's row pitch (W4), with no
+    # space around and no indents.
+    for (p in as.list(xfind(fixture_doc(nm), "//w:txbxContent/w:p[position() > 1]"))) {
+      sp <- xfirst(p, "./w:pPr/w:spacing")
+      expect_equal(xattr(sp, "w:lineRule"), "exact", info = nm)
+      expect_equal(c(xattr(sp, "w:before"), xattr(sp, "w:after")), c("0", "0"), info = nm)
+      expect_false(is_missing_node(xfirst(p, "./w:pPr/w:ind")), info = nm)
+      expect_false(is_missing_node(xfirst(p, "./w:pPr/w:jc")), info = nm)
+    }
   }
 })
 
@@ -307,7 +317,7 @@ test_that("centred merged text: centre anchor, centred paragraphs, zero insets",
   expect_equal(shape_paragraph_texts(box), "Hi")
   bp <- body_pr(box)
   expect_equal(bp[["anchor"]], "ctr")
-  expect_equal(bp[["wrap"]], "none")
+  expect_equal(bp[["wrap"]], "square")
   for (ins in c("lIns", "tIns", "rIns", "bIns")) expect_equal(bp[[ins]], "0", info = ins)
   expect_equal(paragraph_jc(shape_paragraphs(box)[[1]]), "center")
 })
@@ -322,7 +332,7 @@ test_that("off-centre merged text: insets are the gaps to the shape, alignment f
   # one inset per axis (left, top), anchored at the top
   expect_near(ins, c(10, 5, 0, 0) * 9525, tol = 2)
   expect_equal(bp[["anchor"]], "t")
-  expect_equal(bp[["wrap"]], "none")
+  expect_equal(bp[["wrap"]], "square")
   expect_equal(paragraph_jc(shape_paragraphs(box)[[1]]), "left")
 })
 

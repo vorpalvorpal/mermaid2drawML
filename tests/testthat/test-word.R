@@ -262,3 +262,97 @@ test_that("mermaid_to_word() on a list of one gives a list of one diagram", {
   expect_s3_class(ds[[1]], "mermaid_word_diagram")
   expect_equal(ds[[1]]$start_id, 3L)
 })
+
+# -- body_add_mermaid() on a list of diagrams (W8) ----------------------------------
+
+# The first and the last docPr ids of each inline drawing in a body.
+inline_id_ranges <- function(body) {
+  purrr::map(as.list(xfind(body, "//wp:inline")), function(n) {
+    ids <- as.integer(xattr(xfind(n, ".//wp:docPr | .//wps:cNvPr | .//wpg:cNvPr"), "id"))
+    c(first = ids[[1]], n = length(ids))
+  })
+}
+
+test_that("body_add_mermaid() on a list adds the diagrams in order, in one bridge launch", {
+  st <- local_mock_bridge(bridge_ok(bridge_array(fixture_json("pie"),
+                                                 fixture_json("default-theme"))))
+  doc <- quietly_expected(body_add_mermaid(officer::read_docx(), list(code_pie, code_flow)))
+  expect_equal(st$runs, 1L)
+  expect_s3_class(doc, "rdocx")
+  body <- body_doc(doc)
+  expect_length(xfind(body, "//wp:inline/wp:docPr[@name='mermaid:diagram']"), 2L)
+  ids <- all_ids(body)
+  expect_false(anyDuplicated(ids) > 0L)
+  # shape ids continue from one diagram to the next
+  r <- inline_id_ranges(body)
+  expect_equal(r[[2]][["first"]], r[[1]][["first"]] + r[[1]][["n"]])
+})
+
+test_that("body_add_mermaid() on a list calls render_mermaid() once, with the list", {
+  seen <- rlang::env(calls = 0L, code = NULL)
+  renders <- list(fixture_render("pie"), fixture_render("default-theme"))
+  testthat::local_mocked_bindings(
+    render_mermaid = function(mermaid_code, ...) {
+      seen$calls <- seen$calls + 1L
+      seen$code <- mermaid_code
+      renders
+    }
+  )
+  quietly_expected(body_add_mermaid(officer::read_docx(), list(code_pie, code_flow)))
+  expect_equal(seen$calls, 1L)
+  expect_equal(seen$code, list(code_pie, code_flow))
+})
+
+# The body of a document made by adding each fixture with its own call.
+sequential_body <- function(fixtures, codes, ...) {
+  doc <- officer::read_docx()
+  for (i in seq_along(fixtures)) {
+    local_mock_render(fixtures[[i]])
+    doc <- quietly_expected(body_add_mermaid(doc, codes[[i]], ...))
+  }
+  as.character(body_doc(doc))
+}
+
+test_that("each diagram of a list is added exactly as a single call would add it", {
+  local_mock_bridge(bridge_ok(bridge_array(fixture_json("pie"), fixture_json("default-theme"))))
+  listed <- quietly_expected(body_add_mermaid(officer::read_docx(), list(code_pie, code_flow)))
+  one_by_one <- sequential_body(c("pie", "default-theme"), list(code_pie, code_flow))
+  expect_identical(as.character(body_doc(listed)), one_by_one)
+})
+
+test_that("a list of landscape diagrams gives each its own section, as single calls do", {
+  local_mock_bridge(bridge_ok(bridge_array(fixture_json("pie"), fixture_json("default-theme"))))
+  listed <- quietly_expected(body_add_mermaid(officer::read_docx(), list(code_pie, code_flow),
+                                              orientation = "landscape"))
+  one_by_one <- sequential_body(c("pie", "default-theme"), list(code_pie, code_flow),
+                                orientation = "landscape")
+  expect_identical(as.character(body_doc(listed)), one_by_one)
+  expect_gte(length(xfind(body_doc(listed), "//w:sectPr")), 2L)
+})
+
+test_that("a diagram of a list that failed stops the call, naming its position, adding nothing", {
+  bad <- list(kind = "syntax", message = "Parse error on line 2: unexpected boom")
+  local_mock_bridge(bridge_ok(bridge_array(fixture_json("pie"), failure_json(bad),
+                                           fixture_json("pie"))))
+  doc <- officer::read_docx()
+  before <- as.character(body_doc(doc))
+  expect_error(body_add_mermaid(doc, list(code_pie, "flowchart TD\n A -->", code_pie)),
+               "diagram 2 of 3")
+  expect_error(body_add_mermaid(doc, list(code_pie, "flowchart TD\n A -->", code_pie)),
+               "unexpected boom")
+  expect_length(xfind(body_doc(doc), "//wp:inline"), 0L)
+  expect_identical(as.character(body_doc(doc)), before)
+})
+
+test_that("body_add_mermaid() on an empty list is a bad-input error", {
+  local_mock_bridge()
+  expect_error(body_add_mermaid(officer::read_docx(), list()),
+               class = "mermaid2drawml_bad_input")
+})
+
+test_that("body_add_mermaid() on a single string still adds one diagram", {
+  st <- local_mock_bridge()
+  doc <- quietly_expected(body_add_mermaid(officer::read_docx(), code_pie))
+  expect_equal(st$runs, 1L)
+  expect_length(xfind(body_doc(doc), "//wp:inline"), 1L)
+})

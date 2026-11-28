@@ -33,7 +33,9 @@ installed Node.js packages do not match the pinned ones.
   the browser could read them. A remote image needs network access at render
   time. A picture that could not be read, or any picture with
   `embed_images = FALSE`, is left out with a `mermaid2drawml_unsupported`
-  warning.
+  warning. A picture Mermaid fits or crops to its box comes already fitted,
+  so Word shows it as the browser did. An image node whose picture cannot be
+  loaded is drawn without it, with a warning; the diagram no longer fails.
 
 * Icons (`fa:`, `fas:`, `far:` and `fab:` icons, icon nodes, architecture
   service icons) are editable shapes named `mermaid:icon:<node id>`, grouped
@@ -51,16 +53,19 @@ installed Node.js packages do not match the pinned ones.
   one launch instead of N. A character vector is still one diagram. The
   result is a list; a diagram that fails holds its error condition in its
   slot, and `mermaid_to_word()` numbers each diagram's shapes on from the
-  previous one's `next_id`. `body_add_mermaid()` takes one diagram.
+  previous one's `next_id`. `body_add_mermaid()` takes a list too.
 
 * Labels sit inside their shapes with Mermaid's own line breaks and are never
-  re-wrapped by Word. This replaces the separate text-overlay shapes of
+  re-wrapped by Word. Each line is a paragraph, including the lines of a long
+  label that Mermaid wrapped itself. This replaces the separate text-overlay shapes of
   earlier versions: click a box and edit its label. Titles and other centred
   labels stay centred when edited; member lists stay left-aligned.
 
 * Node outlines use Mermaid's own stroke width. Lines thinner than 0.75 pt
   are drawn at 0.75 pt so that they stay visible; the new `min_stroke_pt`
-  argument sets that floor.
+  argument sets that floor. On a diagram shrunk to fit the page, the other
+  lines are thickened with the thinnest, so they keep their proportions,
+  but none becomes thicker than at Mermaid's own size.
 
 * Shapes Word has no preset for (double circle, lined and tagged documents,
   odd and flag shapes, stacked rectangles and others) are drawn from their
@@ -93,6 +98,34 @@ installed Node.js packages do not match the pinned ones.
   are kept.
 
 * A Mermaid syntax error reports Mermaid's own message.
+
+## Fixes for Word
+
+These come from opening the output in Microsoft Word.
+
+* A diagram with a hexagon no longer stops the document opening.
+
+* Shapes keep their size: Word no longer widens a shape to its text. A label
+  that does not fit its shape's text area is a text box of its own, grouped
+  with the shape.
+
+* Text is kerned as the browser kerns it, so a label is no wider in Word than
+  Mermaid measured it.
+
+* The lines of a label are as far apart as Mermaid set them.
+
+* Arrowheads are the size Mermaid drew them, as near as Word's three sizes
+  allow.
+
+* A hand-drawn edge has one arrowhead, not one per stroke.
+
+* Lines keep their widths relative to each other on a diagram scaled down.
+
+* Gradients with transparent stops (Sankey links) no longer hide what is
+  under them.
+
+* `body_add_mermaid()` takes a list of diagrams and renders them in one
+  launch.
 
 ## Interface changes
 
@@ -210,9 +243,19 @@ installed Node.js packages do not match the pinned ones.
 
 * Text is not re-wrapped: labels keep Mermaid's line breaks.
 
-* A picture is stretched to its box: one the browser would crop or letterbox
-  comes out distorted (flowchart image nodes are stretched by Mermaid too, so
-  they are unaffected).
+* Word cannot draw an arrowhead under 4 pt, so on a diagram scaled far down
+  the arrowheads look large.
 
-* An image node whose picture cannot be loaded fails the whole diagram with
-  Mermaid's own error; only images inside labels are left out with a warning.
+* A label that does not fit its shape's text area (a circle's, diamond's or
+  hexagon's is narrower than the shape) is a separate text box grouped with
+  the shape.
+
+* Shape links (`links = "shape"`) do not survive Word's export to PDF; field
+  links (`links = "field"`) do.
+
+* A landscape diagram that ends a document is followed by an empty portrait
+  page. To avoid it, make the whole document landscape with
+  `officer::body_set_default_section()`.
+
+* Gradient transparency is flattened against white, since Word draws
+  gradient colours opaque.

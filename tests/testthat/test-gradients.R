@@ -136,11 +136,11 @@ test_that("a diagonal gradient on a box that is not square uses the box's extent
   expect_near(g$stops$pos, lin_pos(gbox, p1, p2, c(0, 1)), tol = 1)
 })
 
-test_that("stop alphas are written as a:alpha", {
+test_that("stop alphas are blended over white, with no a:alpha (Word draws stops opaque)", {
   g <- fill_grad_xml(grad_rect(linear_grad(c(20, 0), c(120, 0), red_blue(a1 = 0.25, a2 = 1))))
-  expect_near(g$stops$alpha[[1]], 0.25 * 100000, tol = 1)
-  # An opaque stop writes no a:alpha.
-  expect_true(is.na(g$stops$alpha[[2]]))
+  # 255 * 0.25 + 255 * 0.75 = 255; 0 * 0.25 + 255 * 0.75 = 191
+  expect_equal(g$stops$color, c("FFBFBF", "0000FF"))
+  expect_true(all(is.na(g$stops$alpha)))
 })
 
 test_that("a gradient whose stops are all one colour is a solid fill", {
@@ -177,8 +177,9 @@ test_that("a gradient stroke is the line's a:gradFill", {
   expect_true(is_missing_node(xfirst(ln, "./a:solidFill")))
   g <- grad_of(ln)
   expect_false(is.null(g))
-  expect_equal(g$stops$color, c("FF0000", "0000FF"))
-  expect_near(g$stops$alpha, c(50000, 50000), tol = 1)
+  # stops of alpha 0.5 are written as their colours over white (W7)
+  expect_equal(g$stops$color, c("FF8080", "8080FF"))
+  expect_true(all(is.na(g$stops$alpha)))
   expect_near(g$ang, lin_ang(p1, p2), tol = 1)
   expect_near(g$stops$pos, lin_pos(c(20, 10, 100, 50), p1, p2, c(0, 1)), tol = 1)
   expect_null(grad_of(shape_sppr(node)))
@@ -329,8 +330,14 @@ test_that("sankey-beta: its four link bands carry their gradients as strokes", {
 
 test_that("sankey-beta XML: each band's a:ln is a horizontal gradient of its two colours", {
   bands <- purrr::keep(fixture_prims("sankey-beta"), function(p) !is.null(p$stroke_grad))
+  # Word draws gradient stops opaque: each is written as its colour over
+  # white (W7), c * a + 255 * (1 - a) per channel.
+  over_white_hex <- function(s) {
+    rgb <- strtoi(substring(sub("^#", "", s$c), c(1, 3, 5), c(2, 4, 6)), 16L)
+    paste(sprintf("%02X", as.integer(round(rgb * s$a + 255 * (1 - s$a)))), collapse = "")
+  }
   expected <- purrr::map_chr(bands, function(p) {
-    paste(sub("^#", "", purrr::map_chr(p$stroke_grad$stops, "c")), collapse = ">")
+    paste(purrr::map_chr(p$stroke_grad$stops, over_white_hex), collapse = ">")
   })
   doc <- fixture_doc("sankey-beta")
   lns <- xfind(doc, "//wps:wsp/wps:spPr/a:ln[a:gradFill]")
@@ -342,7 +349,7 @@ test_that("sankey-beta XML: each band's a:ln is a horizontal gradient of its two
     # The vector runs left to right across each band's whole width.
     expect_near(g$ang, 0, tol = 1, info = paste(g$stops$color, collapse = ">"))
     expect_near(g$stops$pos, c(0, 100000), tol = 100, info = paste(g$stops$color, collapse = ">"))
-    expect_near(g$stops$alpha, c(50000, 50000), tol = 1, info = paste(g$stops$color, collapse = ">"))
+    expect_true(all(is.na(g$stops$alpha)), info = paste(g$stops$color, collapse = ">"))
   }
   expect_length(xfind(doc, "//wps:wsp/wps:spPr/a:gradFill"), 0L)
   expect_length(schema_order_problems(doc), 0L)

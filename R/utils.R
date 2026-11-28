@@ -2,11 +2,13 @@
 # Units and XML escaping shared by the DrawingML builders.
 
 # EMU (English Metric Units): 914400 per inch, so 9525 per CSS pixel at 96
-# dpi, 12700 per point and 6350 per half-point (the unit of w:sz).
+# dpi, 12700 per point, 6350 per half-point (the unit of w:sz) and 635 per
+# twip (the unit of w:spacing).
 .emu_per_inch <- 914400
 .emu_per_px <- 9525
 .emu_per_pt <- 12700
 .emu_per_half_pt <- 6350
+.emu_per_twip <- 635
 .px_per_inch <- .emu_per_inch / .emu_per_px
 
 # Characters XML 1.0 forbids. The browser can hand them over in text, and

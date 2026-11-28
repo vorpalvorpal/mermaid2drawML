@@ -62,6 +62,10 @@ run_xml <- function(t, bold, italic, underline, color, alpha, hp, font) {
     if (bold) xml_tag("w:b"),
     if (italic) xml_tag("w:i"),
     if (!is.na(color)) xml_tag("w:color", "w:val" = color),
+    # The browser kerns and Word does not unless told: unkerned, a label
+    # comes out wider than it was measured and breaks. 2 half-points: kern
+    # text of 1 pt and up, which is all of it.
+    xml_tag("w:kern", "w:val" = 2),
     if (!is.na(hp)) c(xml_tag("w:sz", "w:val" = hp), xml_tag("w:szCs", "w:val" = hp)),
     # w:u comes after the sizes in the schema's sequence.
     if (underline) xml_tag("w:u", "w:val" = "single"),
@@ -99,23 +103,49 @@ field_link_runs <- function(runs_xml, url) {
 #' One text row (a tibble of runs) as a paragraph
 #' @param style list(scale, font_scale, font_family): how text is sized and
 #'   which font overrides the bridge's.
+#' @param line_twips The row's exact line height in twips, NA for single
+#'   spacing.
 #' @param href A URL the row's runs link to as a field, or NULL.
 #' @noRd
-row_xml <- function(runs, align, style, href = NULL) {
+row_xml <- function(runs, line_twips, align, style, href = NULL) {
   hp <- half_points(runs$size, style$scale, style$font_scale)
   runs_xml <- purrr::pmap_chr(
     list(runs$t, runs$bold, runs$italic, runs$underline, runs$color,
          runs$alpha %||% rep(1, nrow(runs)), hp, run_fonts(runs, style$font_family)),
     run_xml
   )
-  dml_paragraph(align, if (is.null(href)) runs_xml else field_link_runs(runs_xml, href))
+  dml_paragraph(align, if (is.null(href)) runs_xml else field_link_runs(runs_xml, href),
+                line_twips = line_twips)
+}
+
+# Word's least exact line height, in twips.
+.min_line_twips <- 20
+
+#' The exact line height of each row of a text, twips: NA for the first row
+#' (single spacing) and for a row whose top is not below the previous row's
+#' (or not known); otherwise the distance from the previous row's top
+#'
+#' Word's single spacing sets rows closer than Mermaid does (13.9 pt for
+#' 12 pt Trebuchet against Mermaid's 18 pt), so each later row is placed at
+#' Mermaid's pitch, scaled as the text is.
+#' @param row_boxes One c(x, y, w, h) per row (px), or NULL when unknown.
+#' @noRd
+row_pitches <- function(row_boxes, n, style) {
+  tops <- if (length(row_boxes) == n) {
+    vapply(row_boxes, function(b) if (length(b) == 4L) b[[2]] else NA_real_, numeric(1))
+  } else rep(NA_real_, n)
+  gap <- c(NA_real_, diff(tops))[seq_len(n)]
+  twips <- pmax(.min_line_twips, round(gap * style$scale / .emu_per_twip * style$font_scale))
+  ifelse(!is.na(gap) & gap > 0, twips, NA_real_)
 }
 
 #' A scene text (see R/scene.R) as wps:txbx
 #' @param href A URL every paragraph links to as a field, or NULL.
 #' @noRd
 dml_txbx <- function(text, style, href = NULL) {
-  paras <- purrr::map_chr(text$rows, row_xml, align = text$align, style = style, href = href)
+  pitch <- row_pitches(text$row_boxes, length(text$rows), style)
+  paras <- purrr::map2_chr(text$rows, pitch, row_xml, align = text$align, style = style,
+                           href = href)
   xml_tag("wps:txbx", .children = xml_tag("w:txbxContent", .children = paras))
 }
 

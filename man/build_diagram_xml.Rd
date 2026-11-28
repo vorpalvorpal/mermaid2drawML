@@ -46,7 +46,10 @@ font the browser used, which is the one the labels were measured in.}
 small diagram; \code{Inf} fills the page.}
 
 \item{min_stroke_pt}{Numeric. Thinnest line drawn, in points (default
-0.75), so that lines stay visible on a shrunk diagram.}
+0.75), so that lines stay visible on a shrunk diagram. When the floor
+lifts the diagram's thinnest line, the other lines are thickened in
+proportion, so they keep their widths relative to each other, but no
+line becomes thicker than at Mermaid's own size.}
 
 \item{alt_text}{Character. Alternative text for the drawing. Default
 \code{NULL}: the diagram's \code{accDescr}, else its \code{accTitle}, else none.}

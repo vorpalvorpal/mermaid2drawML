@@ -145,20 +145,14 @@ tip_offset <- function(spec, kind, at, scale) {
   (if (along) ref - point else point - ref) * scale
 }
 
-# Word's sm / med / lg for a length relative to the stroke width; the 1e-9
-# keeps a ratio of exactly 3.5 or 6 "med" despite rounding.
-size_class <- function(px, stroke_w) {
-  r <- px / max(stroke_w, 1)
-  c("sm", "med", "lg")[[1L + (r >= 3.5 - 1e-9) + (r > 6 + 1e-9)]]
-}
-
-#' Word end size classes c(len, w) from the drawn marker content: its length
-#' along the path and its width across it
+#' The drawn size of a Word end, px c(len, w): the marker content's length
+#' along the path and its width across it, at the marker's own scale; NA
+#' when the marker gives no size. Word's size class is chosen from it where
+#' the page scale and the written line width are known (R/emit.R).
 #' @noRd
-end_size <- function(spec, scale, stroke_w) {
-  if (anyNA(spec$content)) return(c("med", "med"))
-  c(size_class(spec$content[[3]] * scale, stroke_w),
-    size_class(spec$content[[4]] * scale, stroke_w))
+end_size <- function(spec, scale) {
+  if (anyNA(spec$content)) return(c(NA_real_, NA_real_))
+  c(spec$content[[3]] * scale, spec$content[[4]] * scale)
 }
 
 # ---- markers as shapes ------------------------------------------------------------
@@ -239,12 +233,14 @@ track_geometry <- function(kind, track) {
   list(box = path_bbox(track), flip_h = FALSE, flip_v = FALSE, path = track)
 }
 
-#' One marked end of a piece: its Word end, size classes c(len, w), how far
-#' the end moves, and the marker shapes (NULL for none)
+#' One marked end of a piece: its Word end, drawn size c(len, w) in px (NA
+#' when unknown), how far the end moves, and the marker shapes (NULL for
+#' none)
 #' @noRd
 end_effect <- function(id, at, pc, track, specs) {
+  unsized <- c(NA_real_, NA_real_)
   none <- list(kind = pc[[if (at == "start") "head" else "tail"]],
-               size = c("med", "med"), shift = c(0, 0), shapes = NULL)
+               size = unsized, shift = c(0, 0), shapes = NULL)
   spec <- if (!is.na(id)) specs[[id]]
   if (is.null(spec)) return(none)
   plan <- end_plan(id, spec, pc$stroke_w)
@@ -255,14 +251,13 @@ end_effect <- function(id, at, pc, track, specs) {
   if (plan$as_shape) {
     m <- marker_matrix(spec, scale, marker_angle(spec$orient, frame$dir, at), frame$point)
     shapes <- if (!anyNA(frame$point)) marker_shapes(spec, id, m, scale, pc)
-    return(list(kind = "none", size = c("med", "med"), shift = c(0, 0), shapes = shapes))
+    return(list(kind = "none", size = unsized, shift = c(0, 0), shapes = shapes))
   }
   off <- tip_offset(spec, plan$kind, at, scale)
   moves <- abs(off) > .tolerance$end_shift_px && !anyNA(frame$dir)
   # At the start "beyond the end" is against the direction of travel.
   shift <- if (moves) off * frame$dir * (if (at == "start") -1 else 1) else c(0, 0)
-  list(kind = plan$kind, size = end_size(spec, scale, pc$stroke_w), shift = shift,
-       shapes = NULL)
+  list(kind = plan$kind, size = end_size(spec, scale), shift = shift, shapes = NULL)
 }
 
 #' Both ends of a marked piece: list(head, tail) end effects, `track` (the
@@ -322,13 +317,14 @@ place_markers <- function(pieces, markers) {
   if (length(marked) == 0L) return(list(pieces = pieces, markers = marker_ptype()))
   specs <- purrr::map(markers %||% list(), read_marker)
   fx <- purrr::map(marked, function(k) mark_piece(lapply(pieces, `[[`, k), specs))
-  end_col <- function(end, field, k) purrr::map_chr(fx, function(f) f[[end]][[field]][[k]])
-  pieces$head[marked] <- end_col("head", "kind", 1L)
-  pieces$tail[marked] <- end_col("tail", "kind", 1L)
-  pieces$head_len[marked] <- end_col("head", "size", 1L)
-  pieces$head_w[marked] <- end_col("head", "size", 2L)
-  pieces$tail_len[marked] <- end_col("tail", "size", 1L)
-  pieces$tail_w[marked] <- end_col("tail", "size", 2L)
+  end_kind <- function(end) purrr::map_chr(fx, function(f) f[[end]]$kind)
+  end_px <- function(end, k) purrr::map_dbl(fx, function(f) f[[end]]$size[[k]])
+  pieces$head[marked] <- end_kind("head")
+  pieces$tail[marked] <- end_kind("tail")
+  pieces$head_len[marked] <- end_px("head", 1L)
+  pieces$head_w[marked] <- end_px("head", 2L)
+  pieces$tail_len[marked] <- end_px("tail", 1L)
+  pieces$tail_w[marked] <- end_px("tail", 2L)
   moved <- !purrr::map_lgl(fx, function(f) is.null(f$track))
   pieces <- set_tracks(pieces, marked[moved], purrr::map(fx[moved], "track"))
 

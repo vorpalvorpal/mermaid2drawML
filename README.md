@@ -113,7 +113,9 @@ Starting Node and Chrome dominates the time one render takes (a few seconds).
 Give `render_mermaid()` or `mermaid_to_word()` a list of diagrams and they are
 rendered in one launch, so N diagrams cost about one launch instead of N. A
 character vector is still one diagram. A diagram that fails leaves its
-condition in its slot of the result. `body_add_mermaid()` takes one diagram.
+condition in its slot of the result. `body_add_mermaid()` takes a list too:
+it adds the diagrams in order, each as a single call would, and adds nothing
+if one of them failed.
 
 ```r
 ds <- mermaid_to_word(list("pie\n  \"a\" : 1", "flowchart LR\n  A --> B"))
@@ -139,12 +141,21 @@ complete. Either:
   is found. Until then, grouping keeps a node with its parts, so move groups.
 - **A browser kept alive between calls** is deferred. Rendering several
   diagrams in one call is the supported way to save launches.
-- **Re-wrapping text.** Labels keep Mermaid's line breaks; Word does not
+- **Re-wrapping text.** Labels keep Mermaid's line breaks, one paragraph per
+  line, including where Mermaid wrapped a long label itself; Word does not
   re-wrap them.
-- **Cropped or letterboxed pictures.** A picture is stretched to the box
-  Mermaid gives it. Where the browser would crop or letterbox a picture whose
-  proportions differ from its box, Word shows it distorted. Flowchart image
-  nodes are not affected: Mermaid stretches those too.
-- **An image node whose picture cannot be loaded** fails the whole diagram
-  with Mermaid's own error. Only images inside labels are left out with a
-  warning.
+- **Small arrowheads.** Word cannot draw a line end under 4 pt, so on a
+  diagram scaled far down the arrowheads look large.
+- **Text wider than its shape's text area.** Word sets a shape's text in the
+  shape's text area, which for a circle, diamond or hexagon is narrower than
+  the shape. A label that does not fit it is a separate text box, grouped
+  with its shape.
+- **Links in PDF.** Shape links (`links = "shape"`) do not survive Word's
+  export to PDF. Field links (`links = "field"`) do.
+- **A landscape diagram at the end of a document** is followed by an empty
+  portrait page: that is how a section change at the end of a document
+  behaves. To avoid it, make the whole document landscape with
+  `officer::body_set_default_section()`.
+- **See-through gradients.** Word draws gradient colours opaque, so a
+  gradient's transparency is flattened against white, and the gradient is
+  drawn beneath the shapes beside it.

@@ -121,6 +121,51 @@ parent_rows <- function(depth) {
   up
 }
 
+# ---- paint order of see-through gradients ---------------------------------------
+#
+# Word draws a gradient opaque whatever the alpha of its stops, so a
+# see-through gradient (a Sankey link over its nodes) would hide what it
+# was drawn over. Its colours are seen over white (R/emit.R), and it is
+# painted beneath its siblings instead, so that what it covered stays seen.
+
+#' Whether Word paints this fill or line as a gradient with a stop the SVG
+#' drew see-through
+#' @noRd
+see_through_paint <- function(color, grad, pattern = NA_character_) {
+  paint_kind(color, grad, pattern) %in% c("linear", "radial") && any(grad$stops$alpha < 1)
+}
+
+see_through_items <- function(items) {
+  items$kind %in% c("shape", "line") &
+    (purrr::pmap_lgl(list(items$fill, items$fill_grad, items$fill_pattern), see_through_paint) |
+       purrr::map2_lgl(items$stroke, items$stroke_grad, see_through_paint))
+}
+
+#' Finished items with every see-through gradient item moved to the front
+#' of its parent's children (painted first), keeping the order among them
+#' and among the rest; a group all of whose leaves are such items moves the
+#' same way in its own parent
+#' @noRd
+see_through_beneath <- function(items) {
+  flagged <- see_through_items(items)
+  if (!any(flagged)) return(items)
+  children <- rows_by_key(items$parent)
+  # A row and its descendants in paint order, and whether all its leaves
+  # are see-through.
+  subtree <- function(r) {
+    if (items$kind[[r]] != "group") return(list(rows = r, beneath = flagged[[r]]))
+    level <- siblings_in_order(children(items$name[[r]]))
+    list(rows = c(r, level$rows), beneath = level$any && level$all)
+  }
+  siblings_in_order <- function(rows) {
+    subs <- purrr::map(rows, subtree)
+    beneath <- purrr::map_lgl(subs, "beneath")
+    list(rows = unlist(purrr::map(subs[order(!beneath)], "rows")),
+         any = length(subs) > 0L, all = all(beneath))
+  }
+  items[siblings_in_order(children(NA_character_))$rows, ]
+}
+
 # ---- strokes with marker shapes -----------------------------------------------
 
 #' Each piece as the items it stands for: its own row, or, when `markers`
@@ -295,13 +340,14 @@ loose_blocks <- function(folded, ctx, member_of = NA_character_) {
 #' A unit's folded pieces as its items in paint order: each piece an entry
 #' (with its marker shapes), icons and pictures grouped by the scope rule as
 #' loose items are
-#' @param lead Items standing for the unit's other pieces (a registered
-#'   shape), placed at `lead_pos`; NULL to take every piece of `p`.
+#' @param lead A list of items standing for the unit's other pieces (a
+#'   registered shape, and the texts it could not hold), placed at
+#'   `lead_pos` (one position each); NULL to take every piece of `p`.
 #' @noRd
 unit_items <- function(p, ctx, lead = NULL, lead_pos = NA_real_) {
   apart <- drawn_apart(p)
   own <- p[!apart, ]
-  entries <- if (is.null(lead)) piece_entries(to_items(own), own, ctx$markers) else list(lead)
+  entries <- if (is.null(lead)) piece_entries(to_items(own), own, ctx$markers) else lead
   pos <- if (is.null(lead)) own$pos else lead_pos
   beside <- scope_blocks(p[apart, ], ctx)
   blocks <- c(entries, beside$items)
@@ -331,14 +377,23 @@ registered_for <- function(u, pu) {
   if (!is.null(reg) && any(outline_pieces(pu))) reg
 }
 
+# The texts a registered shape could not hold, each an entry of its own.
+free_text_entries <- function(free) vctrs::vec_chop(to_items(free))
+
 unit_blocks_node <- function(u, pu, ctx) {
   reg <- registered_for(u, pu)
   items <- if (!is.null(reg)) {
-    shape <- registered_item(pu, reg, u$hand_drawn, u$name)
-    lead_pos <- min(pu$pos[!drawn_apart(pu)])
-    name_unit(unit_items(pu, ctx, lead = shape, lead_pos = lead_pos), u$name)
+    made <- registered_item(pu, reg, u$hand_drawn, u$name, ctx$slack)
+    # A text the shape could not hold is drawn over it, in the node's group,
+    # and the group takes the node's name; the shape is then named as any
+    # piece of a unit's group is.
+    shape <- made$shape
+    if (nrow(made$free) > 0L) shape$name <- generic_names(pu[outline_pieces(pu), ][1L, ])
+    lead <- c(list(shape), free_text_entries(made$free))
+    lead_pos <- c(min(pu$pos[!drawn_apart(pu)]), made$free$pos)
+    name_unit(unit_items(pu, ctx, lead = lead, lead_pos = lead_pos), u$name)
   } else {
-    name_unit(unit_items(fold_pieces(pu), ctx), u$name)
+    name_unit(unit_items(fold_pieces(pu, ctx$slack), ctx), u$name)
   }
   new_blocks("node", u$pos, list(items), parent = u$parent)
 }
@@ -350,10 +405,14 @@ unit_blocks_subgraph <- function(u, pu, ctx) {
   reg <- registered_for(u, pu)
   bg_name <- mermaid_name("subgraph_bg", u$id)
   if (!is.null(reg)) {
-    bg <- registered_item(pu, reg, u$hand_drawn, bg_name)
-    rest <- loose_blocks(pu[drawn_apart(pu), ], ctx, member_of = u$id)
+    made <- registered_item(pu, reg, u$hand_drawn, bg_name, ctx$slack)
+    bg <- made$shape
+    rest <- purrr::list_rbind(list(
+      loose_blocks(pu[drawn_apart(pu), ], ctx, member_of = u$id),
+      new_blocks("loose", made$free$pos, free_text_entries(made$free), member_of = u$id)
+    ))
   } else {
-    folded <- fold_pieces(pu)
+    folded <- fold_pieces(pu, ctx$slack)
     first_shape <- match(TRUE, folded$kind == "shape" & !drawn_apart(folded))
     bg <- if (is.na(first_shape)) empty_items() else name_unit(to_items(folded[first_shape, ]), bg_name)
     rest <- loose_blocks(if (is.na(first_shape)) folded else folded[-first_shape, ], ctx,
@@ -377,7 +436,7 @@ unit_blocks_edge <- function(u, pu, ctx) {
 }
 
 unit_blocks_edge_label <- function(u, pu, ctx) {
-  items <- name_unit(unit_items(fold_pieces(pu), ctx), u$name)
+  items <- name_unit(unit_items(fold_pieces(pu, ctx$slack), ctx), u$name)
   new_blocks("edge_label", u$pos, list(items), start = u$start, end = u$end)
 }
 
@@ -470,7 +529,7 @@ nest_level <- function(gid, blocks, members, seen = character()) {
 #' by the generic ones (and grouped by scope), nested into subgraph groups
 #' @param markers The side table of marker shapes (R/markers.R).
 #' @noRd
-scene_items <- function(pieces, markers, db) {
+scene_items <- function(pieces, markers, db, slack = .text_slack$measured) {
   nodes <- db_node_table(db)
   pu <- piece_units(pieces)
   units <- unit_table(pu, pieces$pos, nodes)
@@ -479,12 +538,13 @@ scene_items <- function(pieces, markers, db) {
   unit_rows <- split(which(in_unit), factor(pu$key[in_unit], levels = units$key))
   by_unit <- vctrs::vec_chop(pieces, indices = unname(unit_rows))
   # What every block builder needs of the whole diagram: the marker shapes
-  # (to join their strokes) and the box of everything drawn (a scope as
-  # large as the drawing makes no group).
+  # (to join their strokes), the box of everything drawn (a scope as large
+  # as the drawing makes no group) and the slack text is fitted with.
   ctx <- list(markers = markers,
-              all_box = union_box(rbind(box_matrix(pieces), box_matrix(markers))))
+              all_box = union_box(rbind(box_matrix(pieces), box_matrix(markers))),
+              slack = slack)
   loose_pieces <- name_icons(pieces[!in_unit, ], "icon")
-  loose <- scope_blocks(fold_pieces(loose_pieces), ctx)
+  loose <- scope_blocks(fold_pieces(loose_pieces, slack), ctx)
   blocks <- purrr::list_rbind(c(
     list(new_blocks(character(), numeric(), list())),
     purrr::map2(vctrs::vec_chop(units), by_unit, function(u, p) {
@@ -496,5 +556,6 @@ scene_items <- function(pieces, markers, db) {
   has_db <- nrow(nodes) > 0L
   blocks <- if (has_db) db_membership(blocks, nodes) else box_membership(blocks)
   blocks <- add_undrawn_groups(blocks, stats::setNames(nodes$parent, nodes$id))
-  finish_items(nest_level(NA_character_, blocks, rows_by_key(blocks$member_of)))
+  items <- finish_items(nest_level(NA_character_, blocks, rows_by_key(blocks$member_of)))
+  see_through_beneath(items)
 }

@@ -103,9 +103,25 @@ dml_xfrm <- function(x, y, w, h, rot = 0, flip_h = FALSE, flip_v = FALSE,
   )
 }
 
+# Presets whose adjust list must name more guides than the package sets,
+# with each guide's default. Word refuses to open a document whose hexagon
+# has `adj` without `vf`.
+.preset_guides <- list(hexagon = c(adj = 25000, vf = 115470))
+
+#' A preset's adjust values completed with the guides Word also needs: none
+#' added to an empty list, which means the preset's defaults
+#' @noRd
+complete_guides <- function(prst, adj) {
+  all <- .preset_guides[[prst]]
+  if (length(adj) == 0L || is.null(all)) return(adj)
+  missing <- setdiff(names(all), names(adj))
+  c(adj, all[missing])[union(names(all), names(adj))]
+}
+
 #' a:prstGeom with its adjust values (a named numeric vector)
 #' @noRd
 dml_prst_geom <- function(prst, adj = numeric()) {
+  adj <- complete_guides(prst, adj)
   gds <- purrr::imap_chr(as.list(adj), function(v, nm) {
     xml_tag("a:gd", name = nm, fmla = paste("val", whole_number(v)))
   })
@@ -116,13 +132,40 @@ dml_prst_geom <- function(prst, adj = numeric()) {
 # A point list, vectorised over its coordinates.
 dml_pts <- function(x, y) sprintf("<a:pt x=\"%s\" y=\"%s\"/>", whole_number(x), whole_number(y))
 
-#' a:custGeom with one a:path
+#' a:custGeom with one a:path, or one per sub-path
 #'
 #' @param path Segments as in R/geometry.R (`cmd` M/L/C/Z, control points
 #'   `x1`..`y2`, end point `x`, `y`), already in EMU relative to the box.
 #' @param w,h The box in EMU (the path's coordinate space).
+#' @param split TRUE writes each sub-path (each run from a moveTo) as an
+#'   a:path of its own. Word puts a line end on every sub-path of one
+#'   a:path, but only on the first path's start and the last path's end of
+#'   several; a filled shape keeps one a:path, so that its holes stay holes.
 #' @noRd
-dml_cust_geom <- function(path, w, h) {
+dml_cust_geom <- function(path, w, h, split = FALSE) {
+  parts <- if (split) subpaths(path) else list(path)
+  paths <- vapply(parts, function(p) {
+    xml_tag("a:path", w = w, h = h, .children = dml_path_segments(p))
+  }, character(1))
+  xml_tag(
+    "a:custGeom",
+    .children = c(
+      "<a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>",
+      xml_tag("a:rect", l = "0", t = "0", r = "r", b = "b"),
+      xml_tag("a:pathLst", .children = paths)
+    )
+  )
+}
+
+# A path's segments split where each moveTo starts a sub-path.
+subpaths <- function(path) {
+  run <- cumsum(path$cmd == "M")
+  if (length(unique(run)) < 2L) return(list(path))
+  unname(split(path, run))
+}
+
+# The segment markup of one a:path.
+dml_path_segments <- function(path) {
   # Each command's markup is made only from the rows that use it: the other
   # rows hold NA in those columns, which no number may be written from.
   forms <- list(
@@ -137,14 +180,7 @@ dml_cust_geom <- function(path, w, h) {
     rows <- path$cmd == cmd
     segs[rows] <- forms[[cmd]](path[rows, ])
   }
-  xml_tag(
-    "a:custGeom",
-    .children = c(
-      "<a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>",
-      xml_tag("a:rect", l = "0", t = "0", r = "r", b = "b"),
-      xml_tag("a:pathLst", .children = xml_tag("a:path", w = w, h = h, .children = segs))
-    )
-  )
+  segs
 }
 
 # ---- paint ---------------------------------------------------------------------
@@ -233,13 +269,19 @@ dml_ln <- function(width, paint, dash = NA, head = "none", tail = "none",
 
 .body_anchors <- c(top = "t", center = "ctr", bottom = "b")
 
-#' wps:bodyPr for a text body: no wrapping, insets in EMU c(l, t, r, b), and
-#' the vertical anchor for the scene's `valign` ("top", "center", "bottom")
+#' wps:bodyPr for a text body: insets in EMU c(l, t, r, b), the vertical
+#' anchor for the scene's `valign` ("top", "center", "bottom"), and never
+#' an autofit
+#'
+#' @param wrap TRUE: Word keeps the shape's size and wraps the text at its
+#'   text rectangle. FALSE: Word sizes the box to the text (a free text box,
+#'   or a label as wide as its box).
 #' @noRd
-dml_body_pr <- function(insets = c(0, 0, 0, 0), valign = "center") {
-  xml_tag("wps:bodyPr", wrap = "none", lIns = insets[[1]], tIns = insets[[2]],
+dml_body_pr <- function(insets = c(0, 0, 0, 0), valign = "center", wrap = FALSE) {
+  xml_tag("wps:bodyPr", wrap = if (isTRUE(wrap)) "square" else "none",
+          lIns = insets[[1]], tIns = insets[[2]],
           rIns = insets[[3]], bIns = insets[[4]], anchor = .body_anchors[[valign]],
-          .children = xml_tag("a:normAutofit"))
+          .children = xml_tag("a:noAutofit"))
 }
 
 #' One wps:wsp
@@ -350,10 +392,15 @@ dml_inline <- function(w, h, group, descr = "", title = NULL) {
 #'
 #' Pinning these stops a template's Normal style (space after, exact or 1.5
 #' line spacing) from clipping a drawing or overflowing a label.
+#' @param line_twips NA for single spacing; else an exact line height in
+#'   twips (a text row's pitch).
 #' @noRd
-dml_ppr <- function(align, indents = TRUE) {
+dml_ppr <- function(align, indents = TRUE, line_twips = NA_real_) {
+  exact <- !is.na(line_twips)
   xml_tag("w:pPr", .children = c(
-    xml_tag("w:spacing", "w:before" = 0, "w:after" = 0, "w:line" = 240, "w:lineRule" = "auto"),
+    xml_tag("w:spacing", "w:before" = 0, "w:after" = 0,
+            "w:line" = if (exact) line_twips else 240,
+            "w:lineRule" = if (exact) "exact" else "auto"),
     if (indents) xml_tag("w:ind", "w:left" = 0, "w:right" = 0, "w:firstLine" = 0),
     xml_tag("w:jc", "w:val" = align)
   ))
@@ -362,7 +409,9 @@ dml_ppr <- function(align, indents = TRUE) {
 #' One w:p of `content`; `namespaces = TRUE` declares the drawing namespaces
 #' on it (the holder paragraph is inserted into the document on its own)
 #' @noRd
-dml_paragraph <- function(align, content, indents = TRUE, namespaces = FALSE) {
+dml_paragraph <- function(align, content, indents = TRUE, namespaces = FALSE,
+                          line_twips = NA_real_) {
   ns <- if (namespaces) as.list(.dml_namespaces) else list()
-  rlang::exec(xml_tag, "w:p", !!!ns, .children = c(dml_ppr(align, indents), content))
+  rlang::exec(xml_tag, "w:p", !!!ns,
+              .children = c(dml_ppr(align, indents, line_twips), content))
 }

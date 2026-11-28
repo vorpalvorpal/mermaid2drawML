@@ -513,3 +513,29 @@ relationship_problems <- function(pkg) {
   }
   out
 }
+
+# -- Readers added for the Word rules (test-word-rules.R) -------------------------
+
+# A paragraph's w:spacing line and lineRule, as c(line =, rule =) (NA when absent).
+paragraph_spacing <- function(p) {
+  sp <- xfirst(p, "./w:pPr/w:spacing")
+  c(line = xattr(sp, "w:line"), rule = xattr(sp, "w:lineRule"))
+}
+
+# The w:kern val of a run (NA when it has none).
+run_kern <- function(r) xattr(xfirst(r, "./w:rPr/w:kern"), "w:val")
+
+# The a:path elements of a shape's custom geometry.
+custgeom_paths <- function(node) xfind(node, "./wps:spPr/a:custGeom/a:pathLst/a:path")
+
+# The wps:bodyPr element itself (body_pr() gives its attributes only).
+body_pr_node <- function(node) xfirst(node, "./wps:bodyPr")
+
+# Shapes (wps:wsp) holding a text body, split into free text boxes
+# (txBox="1") and the rest (text merged into a figure).
+text_boxes <- function(doc) {
+  xfind(doc, "//wps:wsp[wps:txbx][wps:cNvSpPr[@txBox='1']]")
+}
+text_in_figures <- function(doc) {
+  xfind(doc, "//wps:wsp[wps:txbx][not(wps:cNvSpPr[@txBox='1'])]")
+}

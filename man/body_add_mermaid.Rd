@@ -22,13 +22,18 @@ body_add_mermaid(
 \arguments{
 \item{doc}{An \code{rdocx} object from \code{\link[officer:read_docx]{officer::read_docx()}}.}
 
-\item{mermaid_code}{Character. Mermaid source of one diagram; a vector of
-lines is joined with newlines.}
+\item{mermaid_code}{Mermaid source: a character vector, whose lines are
+joined with newlines into one diagram; or a list of such vectors, which
+are rendered in one run of the browser and added in order, each as a
+single call would add it (its own section when it needs one, shape ids
+following on). If any diagram of a list fails to render, the call stops
+with that diagram's error, naming its position, and adds nothing.}
 
 \item{start_id}{Integer. Id of the drawing. Default \code{NULL}, meaning one more
 than the largest id already used by a \code{wp:docPr} or any \code{cNvPr} in the
 document body (1 for an empty document), so repeated calls on one document
-never produce duplicate ids. An explicit value is used as given.}
+never produce duplicate ids. An explicit value is used as given. For a
+list, the first diagram's id.}
 
 \item{timeout}{Seconds each diagram may take, per diagram, Node and Chrome
 start-up included; Chrome can be slow to start the first time. The
@@ -81,7 +86,8 @@ The modified \code{rdocx} object (invisibly).
 }
 \description{
 A convenience wrapper around \code{\link[=mermaid_to_word]{mermaid_to_word()}} that renders a Mermaid
-diagram and inserts it into an \code{rdocx} document object as editable shapes.
+diagram, or a list of them, and inserts it into an \code{rdocx} document
+object as editable shapes.
 }
 \details{
 When the resolved orientation is landscape, or when \code{page_margins_in} is

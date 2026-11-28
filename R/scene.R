@@ -9,7 +9,9 @@
 #
 # `scene$items` has one row per Word object. Rows are in document order: depth
 # first, so a group row is immediately followed by all of its descendants, and
-# siblings are in paint order (back to front). Lengths are root px (the root
+# siblings are in paint order (back to front), except that an item painted
+# with a see-through gradient, which Word draws opaque, comes before its
+# siblings (see_through_beneath(), R/assemble.R). Lengths are root px (the root
 # svg's user space, the units of `scene$viewbox`). Colours are "RRGGBB" with no
 # "#", or NA for none.
 #
@@ -96,10 +98,12 @@
 #
 # Internal columns:
 #   head_len, head_w, tail_len, tail_w
-#              chr  Word's size of each line end along and across the line,
-#                   "sm" | "med" | "lg" (a:headEnd / a:tailEnd len and w),
-#                   from the marker's drawn size over the stroke width;
-#                   "med" when there is no end or no marker definition
+#              dbl  the drawn size of each line end along and across the
+#                   line, px: the marker's content at the marker's own scale;
+#                   NA when there is no end or the marker gives no size. The
+#                   emitter turns each into Word's "sm" | "med" | "lg" (a:headEnd
+#                   / a:tailEnd len and w), where the page scale and the
+#                   written line width are known; NA is written "med"
 #   flip_h, flip_v lgl   a:xfrm flipH / flipV. For a line (kind "line", preset
 #                   "line", which runs from the box's top left to its bottom
 #                   right) the flips put its start (head end) and end (tail
@@ -130,6 +134,12 @@
 #                             element's opacity), size (dbl, px), font (chr, the face
 #                             the browser used, may be ""), family (chr, the
 #                             CSS font-family list)
+#                   row_boxes list parallel to `rows`: each row's box
+#                             c(x, y, w, h), px, where the browser drew it
+#                             (NA when the bridge gave none). Merging keeps
+#                             each row's box with its runs, so that the
+#                             emitter can space the rows at Mermaid's pitch
+#                             (top to top) and the fit uses the widest row
 #                   align     "left" | "center" | "right" (w:jc). Several
 #                             texts merged into one shape take the relation
 #                             their rows share (all centred, one left edge,
@@ -146,10 +156,23 @@
 #                             separately: centred (zero insets on that axis),
 #                             or one inset on the side `align` / `valign`
 #                             names (a centred paragraph off centre has an
-#                             inset on the side it leans away from)
+#                             inset on the side it leans away from). A text
+#                             is merged only when Word can set it in the
+#                             shape's text rectangle (fit_text()); one that
+#                             does not fit stays "free", drawn over the
+#                             shape in the same group, and the shape has
+#                             no text
+#                   wrap      lgl: TRUE for a merged text Word wraps at the
+#                             shape's text rectangle (the shape keeps its
+#                             size); FALSE for a free text and for a tight
+#                             one (merged into a full-width figure it is a
+#                             little wider than: Word widens the box to it)
 #                   insets    numeric c(l, t, r, b), px, >= 0 (zeros unless
 #                             placement is "inset"); at most one of l, r and
-#                             one of t, b is non-zero
+#                             one of t, b is non-zero. Measured from the
+#                             figure's text rectangle, as Word measures them:
+#                             for a roundRect, 0.293 r inside the box (r its
+#                             corner radius), not below zero
 #                   box       numeric c(x, y, w, h), px: where the browser
 #                             drew the text
 #                   anchor    the bridge's anchor, "start" | "middle" | "end"
@@ -159,11 +182,14 @@
 #' Build the scene: what to draw, one row per Word object
 #'
 #' @param render A `mermaid_render`.
+#' @param text_slack How much wider than the browser measured Word may set
+#'   a text, which decides whether it fits a shape's text rectangle:
+#'   text_slack() of the font and font scale it will be written with.
 #' @return A `mermaid_scene`: a list with `type`, `viewbox` (numeric 4),
 #'   `title`, `desc`, `unsupported` (tags of prims that were not drawn) and
 #'   `items` (see the comment block at the top of `R/scene.R`).
 #' @noRd
-build_scene <- function(render) {
+build_scene <- function(render, text_slack = .text_slack$measured) {
   if (!inherits(render, "mermaid_render")) {
     cli::cli_abort(
       "{.arg render} must be a {.cls mermaid_render}, not {.obj_type_friendly {render}}.",
@@ -174,9 +200,22 @@ build_scene <- function(render) {
   structure(
     list(type = render$type, viewbox = render$viewBox, title = render$title,
          desc = render$desc, unsupported = scene_unsupported(render$prims),
-         items = scene_items(drawn$pieces, drawn$markers, render$db)),
+         items = scene_items(drawn$pieces, drawn$markers, render$db, text_slack)),
     class = "mermaid_scene"
   )
+}
+
+# How much wider than the browser measured Word sets a text: in the font
+# the browser measured, within 1 % (with kerning on, R/dml_text.R); in a
+# font that replaces it, up to 15 %.
+.text_slack <- list(measured = 1.01, replaced = 1.15)
+
+#' The slack for text written in `word_font_family` (NULL: the browser's own
+#' font) at `font_scale`
+#' @noRd
+text_slack <- function(word_font_family = NULL, font_scale = 1) {
+  base <- if (is.null(word_font_family)) .text_slack$measured else .text_slack$replaced
+  base * (font_scale %||% 1)
 }
 
 # Tags of the prims that are reported but not drawn (<use>, ...). A picture
@@ -220,6 +259,10 @@ scene_unsupported <- function(prims) {
   # A text goes into a shape that covers at least this share of its box: a
   # label may overhang its node a little.
   text_cover = 0.8,
+  # A text this much wider than a full-width figure's text rectangle (an
+  # edge label on its background, a text as wide as its box) is still put
+  # in it, unwrapped: Word then widens the box to the text.
+  tight_rel = 1.10,
   # A text is centred on an axis within this share of the shape's side,
   # but at least centre_min_px (rounding) and at most centre_max_px (a large
   # shape must not swallow a deliberate offset).
@@ -282,7 +325,7 @@ scene_unsupported <- function(prims) {
   fill_a = 0, stroke_a = 0, stroke_w = 0, head = "none", tail = "none",
   label = "", flip_h = FALSE, flip_v = FALSE, adj = list(numeric()),
   path = list(NULL), closed = NA, dash = list(NULL), text = list(NULL),
-  head_len = "med", head_w = "med", tail_len = "med", tail_w = "med",
+  head_len = NA_real_, head_w = NA_real_, tail_len = NA_real_, tail_w = NA_real_,
   fill_grad = list(NULL), stroke_grad = list(NULL), fill_pattern = NA_character_,
   href = NA_character_, png = list(NULL)
 )
@@ -690,14 +733,22 @@ text_runs <- function(runs) {
   ), nrow = length(runs))
 }
 
+# A bridge row's box c(x, y, w, h), NA when it reports none.
+row_box <- function(r) {
+  b <- as.numeric(unlist(r$bbox))
+  if (length(b) == 4L) b else rep(NA_real_, 4L)
+}
+
 piece_text <- function(p) {
-  rows <- purrr::map(p$rows %||% list(), function(r) text_runs(r$runs %||% list()))
+  bridge_rows <- p$rows %||% list()
+  rows <- purrr::map(bridge_rows, function(r) text_runs(r$runs %||% list()))
   label <- paste(purrr::map_chr(rows, function(r) paste(r$t, collapse = "")),
                  collapse = "\n")
   box <- as.numeric(unlist(p$bbox))
   anchor <- as.character(p$anchor %||% "start")
-  text <- list(rows = rows, align = anchor_align(anchor), valign = "center",
-               placement = "free", insets = c(0, 0, 0, 0), box = box,
+  text <- list(rows = rows, row_boxes = purrr::map(bridge_rows, row_box),
+               align = anchor_align(anchor), valign = "center",
+               placement = "free", wrap = FALSE, insets = c(0, 0, 0, 0), box = box,
                anchor = anchor, html = isTRUE(p$html))
   new_piece(p, "text", box, rot = prim_number(p$rot), text = text, label = label)
 }
@@ -744,15 +795,16 @@ prim_piece <- function(p) {
 
 #' Apply the generic rules to the pieces of a unit, or to everything outside
 #' any unit, in paint order
+#' @param slack See build_scene()'s `text_slack`.
 #' @noRd
-fold_pieces <- function(p) {
+fold_pieces <- function(p, slack = .text_slack$measured) {
   apart <- drawn_apart(p)
   folded <- p[!apart, ] |>
     collapse_html_boxes() |>
     frame_rects() |>
     pair_by_box() |>
     split_compartments() |>
-    merge_texts()
+    merge_texts(slack)
   if (!any(apart)) return(folded)
   out <- purrr::list_rbind(list(folded, p[apart, ]))
   out[order(out$pos), ]
@@ -1137,6 +1189,46 @@ place_text <- function(text, sbox, across = NULL) {
   text
 }
 
+#' A text placed in shape box `sbox` (place_text()) as the shape's text
+#' body, or NULL when Word could not set it there
+#'
+#' Word wraps a shape's text at the figure's text rectangle
+#' (figure_text_rect()), less the insets, and sizes a shape whose text does
+#' not wrap to the width of its text. So a text is:
+#'   - wrapped (`wrap` TRUE) when its widest row, times `slack`, fits the
+#'     rectangle less the insets. In a figure narrower than its box the text
+#'     must also be centred across, unless the figure says where its
+#'     rectangle lies (a roundRect: the insets are then written from it);
+#'   - tight (`wrap` FALSE: Word keeps the box as wide as the text) when the
+#'     rectangle is the whole box and the text is at most tight_rel wider;
+#'   - otherwise NULL: it stays a text box of its own over the shape.
+#' @noRd
+fit_text <- function(text, sbox, prst, adj, slack = .text_slack$measured) {
+  rect <- figure_text_rect(prst, adj, sbox[[3]], sbox[[4]])
+  share <- rect[["share"]]
+  offset <- rect[["offset"]]
+  if (is.na(share)) return(NULL)
+  full <- share >= 1 - 1e-9
+  across <- text$insets[c(1L, 3L)]
+  if (!full && is.na(offset) && any(across > 0)) return(NULL)
+  insets <- if (is.na(offset)) text$insets else pmax(0, text$insets - offset)
+  need <- widest_row(text) * slack
+  available <- share * sbox[[3]] - insets[[1]] - insets[[3]]
+  fits <- need <= available
+  if (!fits && !(full && need <= .tolerance$tight_rel * available)) return(NULL)
+  text$insets <- insets
+  text$wrap <- fits
+  text
+}
+
+# The width (px) of a text's widest row; the whole text's when its rows'
+# boxes are not all known.
+widest_row <- function(text) {
+  w <- vapply(text$row_boxes %||% list(), function(b) b[[3]], numeric(1))
+  if (length(w) == 0L || length(w) != length(text$rows) || anyNA(w)) return(text$box[[3]])
+  max(w)
+}
+
 # A single text's alignment: centred when it is; else by its anchor, except
 # that a one-row HTML label takes the side it is nearer, since the bridge's
 # anchor for a shrink-wrapped div says nothing about the shape.
@@ -1148,13 +1240,19 @@ single_align <- function(text, dx, centred) {
   anchor_align(text$anchor)
 }
 
-#' Several texts as one: rows in order, the union of their boxes
+#' Several texts as one: rows in order, each with its box, the union of
+#' their boxes
 #' @noRd
 combine_texts <- function(texts) {
   if (length(texts) == 1L) return(texts[[1]])
   boxes <- do.call(rbind, purrr::map(texts, "box"))
   first <- texts[[1]]
   first$rows <- purrr::list_flatten(purrr::map(texts, "rows"))
+  # A text without row boxes (built by hand) gives its rows unknown ones.
+  first$row_boxes <- purrr::list_flatten(purrr::map(texts, function(t) {
+    if (length(t$row_boxes) == length(t$rows)) t$row_boxes else
+      rep(list(rep(NA_real_, 4L)), length(t$rows))
+  }))
   first$box <- union_box(boxes)
   first
 }
@@ -1209,10 +1307,11 @@ pick_containers <- function(p, texts, shapes) {
 }
 
 # Word users expect to click a box and edit its label, so a text that sits in
-# a shape becomes that shape's text body. Several texts in one shape merge
-# when they are the rows of one label (a class compartment's members);
-# otherwise they all stay text boxes.
-merge_texts <- function(p) {
+# a shape becomes that shape's text body, when it fits the shape's text
+# rectangle (fit_text()). Several texts in one shape merge when they are the
+# rows of one label (a class compartment's members); otherwise they all stay
+# text boxes.
+merge_texts <- function(p, slack = .text_slack$measured) {
   texts <- which(p$kind == "text")
   shapes <- which(p$kind == "shape" &
                     (!is.na(p$fill) | (p$closed %in% TRUE & !is.na(p$stroke))))
@@ -1230,9 +1329,16 @@ merge_texts <- function(p) {
   into <- as.integer(names(by_shape)[merging])
   if (length(into) == 0L) return(p)
   merged <- by_shape[merging]
-  p$text[into] <- purrr::pmap(list(merged, into, across[merging]), function(ts, s, rel) {
-    place_text(combine_texts(p$text[ts]), b[s, ], rel)
+  placed <- purrr::pmap(list(merged, into, across[merging]), function(ts, s, rel) {
+    fit_text(place_text(combine_texts(p$text[ts]), b[s, ], rel), b[s, ], p$prst[[s]],
+             p$adj[[s]], slack)
   })
+  # A text that does not fit stays a text box of its own, over the shape.
+  fits <- !purrr::map_lgl(placed, is.null)
+  if (!any(fits)) return(p)
+  into <- into[fits]
+  merged <- merged[fits]
+  p$text[into] <- placed[fits]
   p$label[into] <- purrr::map_chr(merged, function(ts) paste(p$label[ts], collapse = "\n"))
   # A linked text keeps its link in the shape that takes it.
   p$href[into] <- purrr::map2_chr(into, merged, function(s, ts) first_present(p$href[c(s, ts)]))

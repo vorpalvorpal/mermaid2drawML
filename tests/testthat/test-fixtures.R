@@ -360,8 +360,9 @@ test_that("flowchart-paint XML: one edge shape per drawn link, styled from the p
     expect_equal(ln$color, "333333", info = nm)
     expect_equal(shape_fill(e)$kind, "none", info = nm)
     expect_equal(ln$tail, "triangle", info = nm)
-    # the 8 px flowchart point is "lg" on a 1 px edge, "sm" on a 3.5 px one
-    size <- if (identical(nm, "mermaid:edge:E-C")) "sm" else "lg"
+    # the 8 px flowchart point is "med" on a 1 px edge (6 pt over Word's 2 pt
+    # floor), "sm" on a 3.5 px one (6 / 2.625 = 2.3)
+    size <- if (identical(nm, "mermaid:edge:E-C")) "sm" else "med"
     expect_equal(c(ln$tail_w, ln$tail_len), c(size, size), info = nm)
     # a straight edge is a preset line
     expect_true(shape_is_custom(e) || identical(shape_prst(e), "line"), info = nm)
@@ -470,8 +471,17 @@ test_that("flowchart-full: registered shapes get their Word presets", {
     v2 = "flowChartDocument", v4 = "can", v6 = "parallelogram",
     v9 = "flowChartManualInput", v10 = "flowChartMultidocument"
   )
+  # The labels of the circle n6 and the diamond n8 are wider than Word's text
+  # rectangle of their figure, and stacked documents have none (W2): those
+  # nodes are a group of their shape and the label's own text box.
+  free <- c("n6", "n8", "v10")
   for (id in names(expected)) {
     it <- item_named(items, node_name(id))
+    if (id %in% free) {
+      expect_equal(it$kind, "group", info = id)
+      expect_equal(nrow(texts_of(children_of(items, node_name(id)))), 1L, info = id)
+      it <- shapes_of(children_of(items, node_name(id)))
+    }
     expect_equal(it$kind, "shape", info = id)
     expect_equal(it$prst, expected[[id]], info = id)
   }
@@ -480,13 +490,17 @@ test_that("flowchart-full: registered shapes get their Word presets", {
 test_that("flowchart-full: registered nodes drawn with several paths are one shape with their text", {
   items <- fixture_scene("flowchart-full")$items
   # stadium n3 (two paths), document v2 (two), stacked documents v10 (four)
-  for (id in c("n3", "v2", "v10")) {
+  for (id in c("n3", "v2")) {
     it <- one_item(items, node_name(id))
     expect_equal(it$kind, "shape", info = id)
     expect_equal(nrow(children_of(items, node_name(id))), 0L, info = id)
   }
   expect_identical(item_named(items, node_name("n3"))$label, "Stadium")
-  expect_identical(item_named(items, node_name("v10"))$label, "Docs")
+  # Stacked documents have no text rectangle Word centres (W2): one shape,
+  # and the label a text box of its own beside it in the node's group.
+  kids <- children_of(items, node_name("v10"))
+  expect_equal(nrow(shapes_of(kids)), 1L)
+  expect_identical(texts_of(kids)$label, "Docs")
 })
 
 test_that("flowchart-full: shapes with no true Word preset are drawn from their outlines", {
@@ -645,22 +659,25 @@ test_that("flowchart-handdrawn: a node's box is the union of its prims' boxes", 
 
 test_that("circle, stadium and rounded nodes hold their own text (no overlay or label shape)", {
   items <- fixture_scene("base-segoe-stadium-bold-invisible")$items
-  for (id in c("A", "C", "D")) {
+  for (id in c("A", "D")) {
     it <- one_item(items, node_name(id))
     expect_equal(it$kind, "shape", info = id)
     expect_equal(nrow(children_of(items, node_name(id))), 0L, info = id)
   }
   expect_equal(item_named(items, node_name("A"))$prst, "roundRect")
-  expect_equal(item_named(items, node_name("C"))$prst, "ellipse")
   expect_equal(item_named(items, node_name("D"))$prst, "roundRect")
   expect_identical(item_named(items, node_name("A"))$label, "Start here")
-  expect_identical(item_named(items, node_name("C"))$label, "Circle")
   expect_identical(item_named(items, node_name("D"))$label, "Rounded")
+  # The circle's label is wider than Word's text rectangle of a circle
+  # (0.707 of its width, W2): an ellipse and a text box in the node's group.
+  kids <- children_of(items, node_name("C"))
+  expect_equal(shapes_of(kids)$prst, "ellipse")
+  expect_identical(texts_of(kids)$label, "Circle")
   expect_equal(nrow(named_with(items, "mermaid:label")), 0L)
-  expect_equal(sum(items$kind == "text"), 0L)
+  expect_equal(sum(items$kind == "text"), 1L)
 
   doc <- fixture_doc("base-segoe-stadium-bold-invisible")
-  for (id in c("A", "C", "D")) {
+  for (id in c("A", "D")) {
     node <- shape_named(doc, node_name(id))
     expect_true(is_wsp_node(node), info = id)
     expect_equal(length(shape_paragraphs(node)), 1L, info = id)

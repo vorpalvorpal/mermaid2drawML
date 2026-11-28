@@ -47,7 +47,10 @@
 #'   (96 px per inch, so 16 px text is 12 pt). Default `1` never enlarges a
 #'   small diagram; `Inf` fills the page.
 #' @param min_stroke_pt Numeric. Thinnest line drawn, in points (default
-#'   0.75), so that lines stay visible on a shrunk diagram.
+#'   0.75), so that lines stay visible on a shrunk diagram. When the floor
+#'   lifts the diagram's thinnest line, the other lines are thickened in
+#'   proportion, so they keep their widths relative to each other, but no
+#'   line becomes thicker than at Mermaid's own size.
 #' @param alt_text Character. Alternative text for the drawing. Default
 #'   `NULL`: the diagram's `accDescr`, else its `accTitle`, else none.
 #' @param links How Mermaid's links (`click X href`; web and mail addresses
@@ -82,7 +85,7 @@ build_diagram_xml <- function(x, start_id = 1L, page_width_in = NULL,
   page_height_in <- page_size_in(page_height_in, .default_page_height_in)
   align <- match.arg(align)
   links <- match.arg(links)
-  scene <- as_scene(x)
+  scene <- as_scene(x, text_slack(word_font_family, font_scale))
   items <- scene$items
   left_out <- !isTRUE(embed_images) && any(items$kind == "image")
   if (left_out) items <- without_images(items)
@@ -94,9 +97,11 @@ build_diagram_xml <- function(x, start_id = 1L, page_width_in = NULL,
 
   start_id <- as.integer(start_id)
   parts <- package_parts(items, links, start_id)
+  min_stroke <- min_stroke_pt * .emu_per_pt
   ctx <- list(
     scale = scale,
-    min_stroke = min_stroke_pt * .emu_per_pt,
+    min_stroke = min_stroke,
+    stroke_lift = stroke_lift(thinnest_stroke(items), scale, min_stroke),
     style = list(scale = scale, font_scale = font_scale, font_family = word_font_family),
     click_id = parts$click_id, field_href = parts$field_href, image_id = parts$image_id
   )
@@ -135,9 +140,10 @@ check_dots <- function(dot_names, call = rlang::caller_env()) {
   invisible(NULL)
 }
 
-as_scene <- function(x, call = rlang::caller_env()) {
+# A scene passed in ready-made was built with its own slack.
+as_scene <- function(x, slack = .text_slack$measured, call = rlang::caller_env()) {
   if (inherits(x, "mermaid_scene")) return(x)
-  if (inherits(x, "mermaid_render")) return(build_scene(x))
+  if (inherits(x, "mermaid_render")) return(build_scene(x, text_slack = slack))
   cli::cli_abort(
     "{.arg x} must be a {.cls mermaid_render} or {.cls mermaid_scene}, not {.obj_type_friendly {x}}.",
     class = "mermaid2drawml_bad_input", call = call
@@ -195,6 +201,62 @@ emu <- function(px, scale) round(px * scale)
 
 # Word rejects a zero extent.
 emu_size <- function(px, scale) max(1, emu(px, scale))
+
+# ---- line widths and line ends -----------------------------------------------
+
+#' The thinnest stroke the drawing writes, px; NA when it strokes nothing
+#' @noRd
+thinnest_stroke <- function(items) {
+  drawn <- !items$kind %in% c("group", "text", "image") & !is.na(items$stroke) &
+    items$stroke_w > 0
+  if (any(drawn)) min(items$stroke_w[drawn]) else NA_real_
+}
+
+#' How much the floor lifts the drawing's lines: the factor that brings the
+#' thinnest one up to `min_stroke` (EMU) at `scale`, at least 1
+#' @noRd
+stroke_lift <- function(thinnest, scale, min_stroke) {
+  if (is.na(thinnest)) return(1)
+  max(1, min_stroke / (thinnest * scale))
+}
+
+#' The width a line of `w` px is written at, EMU
+#'
+#' Flooring every line at `min_stroke` alone would make a 4 px line and a
+#' 1 px one the same on a shrunk diagram. Lines are lifted together by the
+#' factor that brings the thinnest one to the floor, so they keep their
+#' proportions, but none is drawn thicker than at natural size (or at the
+#' drawing's scale, when that is larger): a shrunk diagram's lines never
+#' outgrow the original's.
+#' @noRd
+line_emu <- function(w, ctx) {
+  s <- ctx$scale
+  max(ctx$min_stroke, min(w * max(s, .emu_per_px), w * s * ctx$stroke_lift))
+}
+
+# Word draws a line end k times max(line width, 2 pt) long and wide: k = 2,
+# 3 and 5 for sm, med and lg. A size is given the class whose drawing it is
+# nearest (the bounds are the geometric means of 2, 3 and 5).
+.end_classes <- tibble::tibble(below = c(2.45, 3.87, Inf), class = c("sm", "med", "lg"))
+# Word draws no end smaller than for a 2 pt line.
+.end_floor_pt <- 2
+
+#' Word's size class of a line end drawn `px` long (or wide) on a line
+#' written `line_w` EMU wide, at `scale` EMU per px; "med" for an unknown size
+#' @noRd
+end_class <- function(px, scale, line_w) {
+  if (is.na(px)) return("med")
+  ratio <- px * scale / max(line_w, .end_floor_pt * .emu_per_pt)
+  .end_classes$class[[match(TRUE, ratio < .end_classes$below)]]
+}
+
+# An item's line end sizes c(w, len), as a:headEnd / a:tailEnd write them.
+end_sizes <- function(len_px, w_px, scale, line_w) {
+  c(w = end_class(w_px, scale, line_w), len = end_class(len_px, scale, line_w))
+}
+
+# Whether an item has a line end at either end.
+has_line_end <- function(it) !identical(it$head, "none") || !identical(it$tail, "none")
 
 # ---- items -> markup ---------------------------------------------------------------
 
@@ -278,7 +340,9 @@ geometry_xml <- function(it, w, h, s) {
   if (!is.na(it$prst)) return(dml_prst_geom(it$prst, it$adj))
   if (is.null(it$path)) return(dml_prst_geom("rect"))
   local <- path_map_points(it$path, function(x, y) list(x = (x - it$x) * s, y = (y - it$y) * s))
-  dml_cust_geom(local, w, h)
+  # Word puts a line end on every sub-path of one a:path (a hand-drawn edge,
+  # which rough.js strokes twice, would show four heads).
+  dml_cust_geom(local, w, h, split = has_line_end(it))
 }
 
 # A connector cannot hold text or a fill, so an open outline that took a label
@@ -294,7 +358,7 @@ shape_xml <- function(it, items, origin, ctx) {
   h <- emu_size(it$h, s)
   free_text <- it$kind == "text"
   stroked <- !free_text && !is.na(it$stroke)
-  line_w <- if (stroked) max(it$stroke_w * s, ctx$min_stroke) else 0
+  line_w <- if (stroked) line_emu(it$stroke_w, ctx) else 0
   frame <- list(box = c(it$x, it$y, it$w, it$h), rot = it$rot, flip_h = it$flip_h,
                 flip_v = it$flip_v)
   sp_pr <- c(
@@ -306,15 +370,15 @@ shape_xml <- function(it, items, origin, ctx) {
     dml_ln(line_w,
            if (stroked) paint_xml(it$stroke, it$stroke_a, it$stroke_grad, NA_character_, frame),
            dash = dash_preset(it$dash, it$stroke_w), head = it$head, tail = it$tail,
-           head_size = c(w = it$head_w, len = it$head_len),
-           tail_size = c(w = it$tail_w, len = it$tail_len))
+           head_size = end_sizes(it$head_len, it$head_w, s, line_w),
+           tail_size = end_sizes(it$tail_len, it$tail_w, s, line_w))
   )
   has_text <- !is.null(it$text) && length(it$text$rows) > 0L
   dml_wsp(
     it$name, shape_role(it), sp_pr,
     txbx = if (has_text) dml_txbx(it$text, ctx$style, href = ctx$field_href(it$href)),
     body_pr = if (has_text) {
-      dml_body_pr(emu(it$text$insets, s), it$text$valign)
+      dml_body_pr(emu(it$text$insets, s), it$text$valign, wrap = isTRUE(it$text$wrap))
     } else {
       xml_tag("wps:bodyPr")
     },
@@ -415,8 +479,25 @@ radial_in_frame <- function(g, frame) {
   list(fill_to_rect = ftr, stops = grad_stops(g$stops, g$stops$o))
 }
 
+# Word draws a gradient's stops opaque whatever their a:alpha, so each stop
+# is written as its colour seen over white (a see-through gradient is also
+# painted beneath its siblings: see_through_beneath(), R/assemble.R).
 grad_stops <- function(stops, share) {
-  vctrs::new_data_frame(list(pos = share * 100000, color = stops$color, alpha = stops$alpha))
+  vctrs::new_data_frame(list(pos = share * 100000,
+                             color = over_white(stops$color, stops$alpha),
+                             alpha = rep(1, nrow(stops))))
+}
+
+#' Colours "RRGGBB" of alpha `alpha` as they look over white: c * a + 255 *
+#' (1 - a) per channel, rounded
+#' @noRd
+over_white <- function(color, alpha) {
+  n <- length(color)
+  a <- rep(ifelse(is.na(alpha), 1, pmin(1, pmax(0, alpha))), each = 3L)
+  hex <- substring(rep(color, each = 3L), rep(c(1L, 3L, 5L), n), rep(c(2L, 4L, 6L), n))
+  mixed <- round(strtoi(hex, 16L) * a + 255 * (1 - a))
+  vapply(split(sprintf("%02X", as.integer(mixed)), rep(seq_len(n), each = 3L)),
+         paste, character(1), collapse = "", USE.NAMES = FALSE)
 }
 
 # ---- links and pictures ----------------------------------------------------------
