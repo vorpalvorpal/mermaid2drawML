@@ -4,3 +4,6 @@
 ^examples$
 ^\.claude$
 ^LICENSE\.md$
+^tests/node$
+^dev$
+^\.jd$

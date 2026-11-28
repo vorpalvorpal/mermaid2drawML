@@ -2,33 +2,57 @@
 % Please edit documentation in R/render.R
 \name{render_mermaid}
 \alias{render_mermaid}
-\title{Render a Mermaid diagram via the Node.js bridge}
+\title{Render Mermaid diagrams in a headless browser}
 \usage{
-render_mermaid(mermaid_code, timeout = 120L)
+render_mermaid(mermaid_code, timeout = 120L, config = NULL, svg = FALSE)
 }
 \arguments{
-\item{mermaid_code}{Character string of Mermaid diagram syntax.}
+\item{mermaid_code}{Mermaid source: a character vector, whose lines are
+joined with newlines into one diagram; or a list of such vectors, each
+rendered as its own diagram in one run of the bridge.}
 
-\item{timeout}{Integer. Seconds to wait for the Node.js process. Puppeteer /
-Chromium can be slow on first call. Default \code{120}.}
+\item{timeout}{Seconds each diagram may take, per diagram, Node and Chrome
+start-up included; Chrome can be slow to start the first time. The
+bridge is given this less a start-up allowance (never under 5 seconds)
+as its own limit for each page. A list of diagrams shares one run of
+the bridge, which is allowed the number of diagrams times \code{timeout}.}
+
+\item{config}{\code{NULL}, or a named list of Mermaid configuration (for example
+\code{list(theme = "forest")}), written as JSON and given to the bridge.}
+
+\item{svg}{Logical. \code{TRUE} also returns the SVG text Mermaid drew, in the
+\code{svg} field, to look at when a conversion seems wrong. Default \code{FALSE}:
+the conversion never needs it, and it can be large.}
 }
 \value{
-A named list with:
-\itemize{
-\item \code{ast}: parsed list from \verb{@mermaid-js/parser}, or
-\verb{list(_parseError = "<message>")} for unsupported diagram types
-\item \code{svg}: character string of the rendered SVG (always present)
-}
+For a character vector, an object of class \code{mermaid_render}: a
+list with \code{type}, \code{role}, \code{viewBox} (numeric, length 4), \code{title},
+\code{desc}, \code{svg} (\code{NULL} unless \code{svg = TRUE}), \code{prims} (the drawn
+primitives), \code{markers} (the line-end markers the primitives use, by id),
+\code{db} (Mermaid's node and edge data, or \code{NULL}) and \code{mermaid} (the
+Mermaid version). For a list, a list of the same length holding one
+\code{mermaid_render} per diagram, in order; a diagram that failed holds the
+error condition it would have raised on its own instead.
 }
 \description{
-Calls \code{mermaid_bridge.js}, which runs two Node.js operations in one process:
-\verb{@mermaid-js/mermaid-cli} renders the diagram to SVG (via Puppeteer/Chromium),
-and \verb{@mermaid-js/parser} attempts to parse the syntax to a JSON AST.
+Runs the package's Node bridge (\code{inst/node/mermaid_bridge.js}), which has
+Mermaid draw the diagram in headless Chrome and reports what the browser
+drew: positioned shapes with computed paint, laid-out text and Mermaid's
+own node and edge data. The bridge is run from the installed package, so it
+always matches the R code reading its output.
 }
 \details{
-The SVG is the authoritative output and drives all shape generation. The AST
-is collected opportunistically for future use (see \code{enrich_from_ast()} in
-\code{parse_svg.R}), but is not currently consulted during conversion. For
-flowcharts — the most common diagram type — \verb{@mermaid-js/parser} v0.3.x does
-not support the diagram type and returns a \verb{_parseError} sentinel instead.
+Starting Node and Chrome is most of the time a render takes, so several
+diagrams are best rendered in one call: give \code{mermaid_code} as a list.
 }
+\section{Errors}{
+
+A diagram Mermaid cannot parse or draw is an error of class
+\code{mermaid2drawml_syntax_error}, with Mermaid's own message in its
+\code{mermaid_message} field; a render that runs out of time is
+\code{mermaid2drawml_timeout}, with the \code{timeout} (seconds) in its field of
+that name; any other failure of the bridge or the browser is
+\code{mermaid2drawml_render_error}. With a list, a failure of the whole run
+(Node or Chrome failing, the run timing out) is still raised.
+}
+
