@@ -121,6 +121,23 @@ const ICONS = `flowchart LR
   C@{ icon: "fa:user", label: "User" }
   D@{ icon: "fab:github", label: "Gh", form: "square" }
 `;
+// Soft-wrapped labels: Mermaid wraps an HTML label wider than 200 px.
+const WRAP_PLAIN_TEXT = 'Write down the times on the record sheet before anything else is done today';
+const WRAP_BR_PART = 'This second part is long enough that the browser has to break it somewhere';
+const WRAP_MD_TEXT = 'This bold part sits inside a sentence that is long enough to be wrapped by the browser';
+const WRAP_PLAIN = `flowchart LR
+  A["${WRAP_PLAIN_TEXT}"]
+`;
+const WRAP_BR = `flowchart LR
+  B["Short line<br/>${WRAP_BR_PART}"]
+`;
+const WRAP_MD = `flowchart LR
+  B["\`This **bold part** sits inside a sentence that is long enough to be wrapped by the browser\`"]
+`;
+const NO_WRAP = `flowchart LR
+  C[Yes]
+  D["First line<br/>Second line<br/>Third line"]
+`;
 const BAD = 'this is definitely not a mermaid diagram !!!\n';
 // Radial gradient: Mermaid draws none, so one is declared in an HTML label
 // (DOMPurify keeps <svg><defs><radialGradient>) and referenced from themeCSS.
@@ -157,6 +174,7 @@ const PNG_SIG = [137, 80, 78, 71, 13, 10, 26, 10];
 
 describe('bridge: units, paint, images and runs', { skip: skipReason }, () => {
   let tmp, flow, elk, cls, state, er, seq, pie, gantt, sankey;
+  let wrapPlain, wrapBr, wrapMd, noWrap;
   let imgNode, imgNodeBroken, imgHtml, zen, bad, icons, clash, imgFit;
   let flowAlone, clsAlone, clsSvg, svgRun, timedOut, timedOutRun, radial, badFlag;
   const unitDiagrams = () => [['flowchart', flow], ['elk', elk], ['class', cls], ['state', state], ['er', er]];
@@ -175,12 +193,16 @@ describe('bridge: units, paint, images and runs', { skip: skipReason }, () => {
       imgNode: write('imgnode', IMG_NODE), imgBroken: write('imgbroken', IMG_NODE_BROKEN),
       imgHtml: write('imghtml', IMG_HTML), zen: write('zen', ZEN), bad: write('bad', BAD),
       radial: write('radial', RADIAL), icons: write('icons', ICONS),
+      wrapPlain: write('wrapplain', WRAP_PLAIN), wrapBr: write('wrapbr', WRAP_BR),
+      wrapMd: write('wrapmd', WRAP_MD), noWrap: write('nowrap', NO_WRAP),
     };
 
     // One launch for every sample diagram; flow first, class late (run independence).
-    [flow, elk, state, er, seq, pie, gantt, sankey, imgNode, imgNodeBroken, imgHtml, zen, bad, icons, cls] =
+    [flow, elk, state, er, seq, pie, gantt, sankey, imgNode, imgNodeBroken, imgHtml, zen, bad, icons, cls,
+      wrapPlain, wrapBr, wrapMd, noWrap] =
       parseOut(runBridge([f.flow, f.elk, f.state, f.er, f.seq, f.pie, f.gantt, f.sankey,
-        f.imgNode, f.imgBroken, f.imgHtml, f.zen, f.bad, f.icons, f.cls]));
+        f.imgNode, f.imgBroken, f.imgHtml, f.zen, f.bad, f.icons, f.cls,
+        f.wrapPlain, f.wrapBr, f.wrapMd, f.noWrap]));
 
     [flowAlone] = parseOut(runBridge([f.flow]));
     [clsAlone] = parseOut(runBridge([f.cls]));
@@ -549,6 +571,58 @@ describe('bridge: units, paint, images and runs', { skip: skipReason }, () => {
         assert.ok(box > 1.3, `${name}: the box is wider than the square picture (${box})`);
         assert.ok(Math.abs(size.w / size.h / box - 1) < 0.1, `${name}: ${size.w}x${size.h} is not in the box's ${box}:1`);
       }
+    });
+  });
+
+  describe('soft-wrapped labels', () => {
+    const labelPrim = (res, re) => res.prims.find((p) => isText(p) && re.test(primText(p)));
+    const rowsOf = (p) => p.rows.map(rowText);
+    // One row per visual line: line-height tall, top to bottom, narrow, trimmed.
+    const assertVisualLines = (p, rows = p.rows) => {
+      assert.ok(rows.length >= 2, `rows: ${JSON.stringify(rows.map(rowText))}`);
+      rows.forEach((r, k) => {
+        const size = Math.max(...r.runs.map((x) => x.size));
+        assert.ok(r.bbox[3] < 1.6 * size, `row ${k} is ${r.bbox[3]} tall for size ${size}`);
+        assert.ok(r.bbox[2] <= 205, `row ${k} is ${r.bbox[2]} wide`);
+        assert.doesNotMatch(rowText(r), /^\s|\s$/, `row ${k} "${rowText(r)}" has edge whitespace`);
+        if (k > 0) {
+          const prev = rows[k - 1].bbox;
+          assert.ok(r.bbox[1] >= prev[1] + prev[3] - 1, `row ${k} overlaps row ${k - 1}`);
+          assert.ok(r.bbox[1] > prev[1], `row ${k} is not below row ${k - 1}`);
+        }
+      });
+    };
+    it('splits a long plain label into one row per visual line', () => {
+      const p = labelPrim(wrapPlain, /^Write down/);
+      assert.ok(p, 'text prim');
+      assertVisualLines(p);
+      assert.equal(rowsOf(p).join(' '), WRAP_PLAIN_TEXT);
+    });
+    it('keeps an explicit <br/> row and wraps the long part after it', () => {
+      const p = labelPrim(wrapBr, /^Short line/);
+      assert.ok(p, 'text prim');
+      assert.equal(rowsOf(p)[0], 'Short line');
+      assertVisualLines(p, p.rows.slice(1));
+      assert.ok(p.rows.length >= 3, `rows: ${JSON.stringify(rowsOf(p))}`);
+      assert.equal(rowsOf(p).slice(1).join(' '), WRAP_BR_PART);
+    });
+    it('keeps bold runs apart from their neighbours in a wrapped markdown label', () => {
+      const p = labelPrim(wrapMd, /^This /);
+      assert.ok(p, 'text prim');
+      assertVisualLines(p);
+      assert.equal(rowsOf(p).join(' '), WRAP_MD_TEXT);
+      const rs = p.rows.flatMap((r) => r.runs);
+      const boldText = rs.filter((r) => r.bold).map((r) => r.t).join('').trim();
+      assert.equal(boldText, 'bold part');
+      for (const r of rs.filter((x) => !x.bold)) assert.doesNotMatch(r.t, /\b(bold|part)\b/, `plain run "${r.t}"`);
+    });
+    it('guard: a short label is one row', () => {
+      const p = labelPrim(noWrap, /^Yes$/);
+      assert.deepEqual(rowsOf(p), ['Yes']);
+    });
+    it('guard: a label with <br/> and no soft wrap has one row per line', () => {
+      const p = labelPrim(noWrap, /^First line/);
+      assert.deepEqual(rowsOf(p), ['First line', 'Second line', 'Third line']);
     });
   });
 

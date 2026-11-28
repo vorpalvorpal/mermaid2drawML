@@ -105,7 +105,9 @@
 //               ancestors. underline counts text-decoration on any ancestor up
 //               to the root svg. For rotated text every box is the unrotated
 //               box, centred where the rotated text is. An HTML label's
-//               nested <svg> (an icon) is not text.
+//               nested <svg> (an icon) is not text. rows are visual lines:
+//               a soft wrap (a long label broken by the browser) starts a new
+//               row, and a row's text never begins or ends with whitespace.
 //   image       geom: {x, y, w, h} (its own box, which m carries to the root),
 //               href, m, png: "data:image/png;base64,..." (the picture drawn
 //               at its natural size, longer side at most 2000 px; fitted or
@@ -691,41 +693,69 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
   const sameStyle = (a, b) => ['bold', 'italic', 'underline', 'color', 'alpha', 'size', 'family', 'font'].every((k) => a[k] === b[k]);
   const PRESERVE = /^(pre|pre-wrap|break-spaces)$/;
 
-  // Words of a text container: { t, style, box (in the container's local frame), space }.
+  // Words of a text container: { t, style, box (in the container's local frame), space, ltr }.
   const wordsOf = (el, tc, toLocal) => {
     const nodes = textNodesIn(el, tc.html ? HTML_TEXT_SKIP : SVG_TEXT_SKIP);
     const offsets = nodes.reduce((acc, n) => [...acc, acc[acc.length - 1] + n.data.length], [0]);
     const full = nodes.map((n) => n.data).join('');
+    const localBox = (rects) => unionBoxes(rects.map((r) => boxThrough(toLocal, rectBox(r))));
+    // The drawn rects of node.data[from, to).
+    const rectsOf = (node, from, to) => {
+      const range = document.createRange();
+      range.setStart(node, from);
+      range.setEnd(node, to);
+      return [...range.getClientRects()].filter((r) => r.width > 0 || r.height > 0);
+    };
     return nodes.flatMap((node, k) => {
       const parent = node.parentElement;
       const pcs = getComputedStyle(parent);
       if (pcs.display === 'none' || pcs.visibility !== 'visible') return [];
       const style = styleOf(parent, tc);
-      const re = PRESERVE.test(pcs.whiteSpace) ? /[^\n]+/g : /\S+/g;
-      return [...node.data.matchAll(re)].flatMap((mt) => {
-        const range = document.createRange();
-        range.setStart(node, mt.index);
-        range.setEnd(node, mt.index + mt[0].length);
-        const rects = [...range.getClientRects()].filter((r) => r.width > 0 || r.height > 0);
-        if (rects.length === 0) return [];
-        const g = offsets[k] + mt.index;
-        return [{
-          t: mt[0], style,
-          box: unionBoxes(rects.map((r) => boxThrough(toLocal, rectBox(r)))),
-          space: g > 0 && /\s/.test(full[g - 1]),
-        }];
+      const ltr = pcs.direction === 'ltr';
+      // At g (an index into node.data) is the word's text; whitespace before it in the source?
+      const word = (t, box, g) => ({ t, style, box, ltr, space: offsets[k] + g > 0 && /\s/.test(full[offsets[k] + g - 1]) });
+      if (!PRESERVE.test(pcs.whiteSpace)) {
+        return [...node.data.matchAll(/\S+/g)].flatMap((mt) => {
+          const rects = rectsOf(node, mt.index, mt.index + mt[0].length);
+          return rects.length === 0 ? [] : [word(mt[0], localBox(rects), mt.index)];
+        });
+      }
+      // Preserved whitespace: a text node can hold several visual lines (a soft wrap
+      // is not a character, so no match boundary marks it). Walk the non-space
+      // tokens and start a new piece when one's centre is below the piece's box;
+      // a piece keeps the whitespace between its tokens as written but not at its
+      // ends (trailing spaces hang at a line's end). A token broken across lines
+      // by overflow-wrap is left whole.
+      return [...node.data.matchAll(/[^\n]+/g)].flatMap((mt) => {
+        const tokens = [...mt[0].matchAll(/\S+/g)].flatMap((tk) => {
+          const rects = rectsOf(node, mt.index + tk.index, mt.index + tk.index + tk[0].length);
+          return rects.length === 0 ? [] : [{ from: mt.index + tk.index, to: mt.index + tk.index + tk[0].length, box: localBox(rects) }];
+        });
+        const pieces = tokens.reduce((acc, tk) => {
+          const last = acc[acc.length - 1];
+          const cy = tk.box[1] + tk.box[3] / 2;
+          return last && cy >= last.box[1] && cy <= last.box[1] + last.box[3]
+            ? [...acc.slice(0, -1), { from: last.from, to: tk.to, box: unionBoxes([last.box, tk.box]) }]
+            : [...acc, tk];
+        }, []);
+        return pieces.map((pc) => word(node.data.slice(pc.from, pc.to), pc.box, pc.from));
       });
     });
   };
-  // Group words into rows: a word whose vertical centre lies inside the current row joins it.
+  // Group words into rows: a word joins the row its vertical centre falls in (any
+  // row, not just the last), else starts a new one. Rows come out top to bottom.
+  // Within a row, words are in DOM order, except that a row of left-to-right words
+  // only is put in x order (inline boxes from different text nodes can be reordered
+  // by floats or inline-blocks); text whose direction is not ltr keeps DOM order,
+  // since a sort by x would reverse it wrongly.
   const groupRows = (words) => words.reduce((rows, w) => {
-    const last = rows[rows.length - 1];
     const cy = w.box[1] + w.box[3] / 2;
-    const joins = last && cy >= last.box[1] && cy <= last.box[1] + last.box[3];
-    return joins
-      ? [...rows.slice(0, -1), { box: unionBoxes([last.box, w.box]), words: [...last.words, w] }]
+    const at = rows.findIndex((r) => cy >= r.box[1] && cy <= r.box[1] + r.box[3]);
+    return at >= 0
+      ? rows.map((r, i) => (i === at ? { box: unionBoxes([r.box, w.box]), words: [...r.words, w] } : r))
       : [...rows, { box: w.box, words: [w] }];
-  }, []).sort((a, b) => a.box[1] - b.box[1]);
+  }, []).sort((a, b) => a.box[1] - b.box[1])
+    .map((r) => (r.words.every((w) => w.ltr) ? { ...r, words: [...r.words].sort((a, b) => a.box[0] - b.box[0]) } : r));
   // A space separates words with source whitespace between them, or a visible gap.
   const needsSpace = (prev, w) => w.space || w.box[0] - (prev.box[0] + prev.box[2]) > 0.25 * w.style.size;
   const mergeRuns = (words) => words.reduce((runs, w, k) => {
