@@ -1,49 +1,48 @@
 
 graph LR
-    A[Plant]:::@@{bg_colour}@@ --> B[Cover]:::@@{bg_colour}@@ --> H
+    A[Plant]:::asset --> B[Cover]:::asset --> H
     B --> C
-    C[Leachate drainage system]:::@@{bg_colour}@@ <--> E
+    C[Leachate drainage system]:::asset <--> E
     C --> R
     C <--> H
-    D[Upstream Cut-off wall]:::@@{bg_colour}@@ --> K
+    D[Upstream Cut-off wall]:::asset --> K
     AC --> D
-    E[Landfill liner]:::@@{bg_colour}@@
-    F[Upstream sediment dam]:::@@{bg_colour}@@ --> P
-    G[Attunga Drain]:::@@{bg_colour}@@
-    H[Landfill gas extraction system]:::@@{bg_colour}@@ <--> I[Flare]:::@@{bg_colour}@@
+    E[Landfill liner]:::asset
+    F[Upstream sediment dam]:::asset --> P
+    G[Attunga Drain]:::asset
+    H[Landfill gas extraction system]:::asset <--> I[Flare]:::asset
     AC --> I
     H --> J
-    J[Odour fence]:::@@{bg_colour}@@
+    J[Odour fence]:::asset
     AC --> J
-    K[Downstream cut-off wall]:::@@{bg_colour}@@ <--> S
+    K[Downstream cut-off wall]:::asset <--> S
     AC --> K
-    L[Diversion pipe]:::@@{bg_colour}@@
-    M[Old diversion pipe]:::@@{bg_colour}@@ <--> S
-    N[Dirt roads]:::@@{bg_colour}@@ --> Q
-    M[Sealed roads]:::@@{bg_colour}@@ --> O[Wheel wash]:::@@{bg_colour}@@
-    P[Bio-detention basin]:::@@{bg_colour}@@
-    B --> Q[Storm water dam]:::@@{bg_colour}@@
-    C --> R[Lined leachate dam]:::@@{bg_colour}@@ --> S[Trade waste dam]:::@@{bg_colour}@@
+    L[Diversion pipe]:::asset
+    M[Old diversion pipe]:::asset <--> S
+    N[Dirt roads]:::asset --> Q
+    SR[Sealed roads]:::asset --> O[Wheel wash]:::asset
+    P[Bio-detention basin]:::asset
+    B --> Q[Storm water dam]:::asset
+    C --> R[Lined leachate dam]:::asset --> S[Trade waste dam]:::asset
     AC --> R
     AC --> S
-    G --> T[Bores]:::@@{bg_colour}@@
+    G --> T[Bores]:::asset
     N --> T
-    U[Machinery shed]:::@@{bg_colour}@@ --> A
-    M --> V[Re-use shed]:::@@{bg_colour}@@
+    U[Machinery shed]:::asset --> A
+    SR --> V[Re-use shed]:::asset
     AC --> V
-    M --> W[Office sheds]:::@@{bg_colour}@@
+    SR --> W[Office sheds]:::asset
     AC --> W
     AA --> W
-    M --> X[Saw tooth bay]:::@@{bg_colour}@@
-    M --> Y[Gatehouse]:::@@{bg_colour}@@
+    SR --> X[Saw tooth bay]:::asset
+    SR --> Y[Gatehouse]:::asset
     AA --> Y
     AC --> Y
-    M --> Z[Weighbridge]:::@@{bg_colour}@@
+    SR --> Z[Weighbridge]:::asset
     AC --> Z
-    AC --> Y
-    AA[Sewer connection]:::@@{bg_colour}@@ --> S
-    AB[Photovoltaics]:::@@{bg_colour}@@ <--> AC[Electrical connection]:::@@{bg_colour}@@
-    AD[Weather station]:::@@{bg_colour}@@
-    AE[Rain gauge]:::@@{bg_colour}@@ --> S
+    AA[Sewer connection]:::asset --> S
+    AB[Photovoltaics]:::asset <--> AC[Electrical connection]:::asset
+    AD[Weather station]:::asset
+    AE[Rain gauge]:::asset --> S
 
-    
+    classDef asset fill:transparent,stroke:#6095C1,stroke-width:2px,color:#6095C1;
