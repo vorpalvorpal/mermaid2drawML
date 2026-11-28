@@ -94,6 +94,13 @@ const IMG_NODE = `flowchart LR
 const IMG_NODE_BROKEN = `flowchart LR
   B@{ img: "https://invalid.invalid/x.png", label: "bad", pos: "b", w: 40, h: 40 }
 `;
+// One 2x2 picture in three 60x20 boxes: stretched (the default), fitted
+// inside, and cropped to cover.
+const IMG_FIT = `flowchart LR
+  A["<img src='data:image/png;base64,${PNG_B64}' width='60' height='20'> fill"]
+  B["<img src='data:image/png;base64,${PNG_B64}' width='60' height='20' style='object-fit:contain'> contain"]
+  C["<img src='data:image/png;base64,${PNG_B64}' width='60' height='20' style='object-fit:cover'> cover"]
+`;
 // <img> in an HTML label: Mermaid waits for load or error and carries on, so a
 // broken link still renders.
 const IMG_HTML = `flowchart LR
@@ -150,7 +157,7 @@ const PNG_SIG = [137, 80, 78, 71, 13, 10, 26, 10];
 
 describe('bridge: units, paint, images and runs', { skip: skipReason }, () => {
   let tmp, flow, elk, cls, state, er, seq, pie, gantt, sankey;
-  let imgNode, imgNodeBroken, imgHtml, zen, bad, icons, clash;
+  let imgNode, imgNodeBroken, imgHtml, zen, bad, icons, clash, imgFit;
   let flowAlone, clsAlone, clsSvg, svgRun, timedOut, timedOutRun, radial, badFlag;
   const unitDiagrams = () => [['flowchart', flow], ['elk', elk], ['class', cls], ['state', state], ['er', er]];
 
@@ -187,7 +194,7 @@ describe('bridge: units, paint, images and runs', { skip: skipReason }, () => {
     fs.writeFileSync(cfg, JSON.stringify(RADIAL_CFG));
     [radial] = parseOut(runBridge(['--config', cfg, f.radial]));
     badFlag = runBridge(['--no-such-flag', f.flow]);
-    [clash] = parseOut(runBridge([write('clash', CLASH)]));
+    [clash, imgFit] = parseOut(runBridge([write('clash', CLASH), write('imgfit', IMG_FIT)]));
   });
   after(() => { if (tmp) fs.rmSync(tmp, { recursive: true, force: true }); });
 
@@ -520,10 +527,28 @@ describe('bridge: units, paint, images and runs', { skip: skipReason }, () => {
       assert.match(good[0].png, /^data:image\/png;base64,/);
       assert.deepEqual(pngSize(good[0].png).sig, PNG_SIG);
     });
-    it('guard: an image node with a broken URL fails inside Mermaid, as a result not a crash', () => {
-      assert.equal(imgNodeBroken.ok, false);
-      assert.ok(['syntax', 'bridge', 'timeout'].includes(imgNodeBroken.error.kind), String(imgNodeBroken.error.kind));
-      assert.match(imgNodeBroken.error.message, /cannot be decoded/);
+    it('leaves out the picture of an image node that cannot be loaded, not the diagram', () => {
+      // Mermaid itself gives up on the whole diagram when a node image cannot
+      // be decoded; the bridge lets it carry on with an empty picture.
+      assert.equal(imgNodeBroken.ok, true, JSON.stringify(imgNodeBroken.error));
+      const imgs = imgNodeBroken.prims.filter((p) => p.kind === 'image');
+      assert.equal(imgs.length, 1);
+      assert.equal(imgs[0].png, null);
+      assert.ok(textPrim(imgNodeBroken, 'bad'), 'the node keeps its label');
+    });
+    it('draws a picture as its box shows it: stretched, fitted inside, or cropped', () => {
+      // Word stretches a picture to its box, so a fitted or cropped picture
+      // is sent already fitted or cropped, in the proportions of the box.
+      assert.equal(imgFit.ok, true);
+      const imgs = imgFit.prims.filter((p) => p.kind === 'image');
+      assert.equal(imgs.length, 3);
+      const [fill, contain, cover] = imgs.map((p) => pngSize(p.png));
+      assert.deepEqual([fill.w, fill.h], [2, 2], 'a stretched picture is sent as it is');
+      for (const [name, k] of [['contain', 1], ['cover', 2]]) {
+        const size = pngSize(imgs[k].png), box = imgs[k].bbox[2] / imgs[k].bbox[3];
+        assert.ok(box > 1.3, `${name}: the box is wider than the square picture (${box})`);
+        assert.ok(Math.abs(size.w / size.h / box - 1) < 0.1, `${name}: ${size.w}x${size.h} is not in the box's ${box}:1`);
+      }
     });
   });
 

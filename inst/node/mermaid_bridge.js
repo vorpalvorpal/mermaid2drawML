@@ -108,8 +108,9 @@
 //               nested <svg> (an icon) is not text.
 //   image       geom: {x, y, w, h} (its own box, which m carries to the root),
 //               href, m, png: "data:image/png;base64,..." (the picture drawn
-//               at its natural size, longer side at most 2000 px) or null
-//               when the browser cannot read it. An <img> in an HTML label is
+//               at its natural size, longer side at most 2000 px; fitted or
+//               cropped to the box's proportions where the element does not
+//               simply stretch it) or null when the browser cannot read it. An <img> in an HTML label is
 //               an image prim with tag "img", html: true and identity m.
 //   other       (tag and bbox only)
 //   A foreignObject gives, in order: its HTML boxes, then its <img>s and the
@@ -271,10 +272,22 @@ function installSeededRandom(seed) {
   globalThis.__m2dReseed = () => { state.s = seed >>> 0; };
 }
 
+// Runs in the page before any script. Mermaid awaits decode() on a node's
+// image and gives up on the whole diagram when it rejects (a dead link, no
+// network). Letting decode() settle either way makes Mermaid draw the node
+// with an empty picture, which the walker then reports as png: null.
+function tolerateBrokenImages() {
+  const decode = HTMLImageElement.prototype.decode;
+  HTMLImageElement.prototype.decode = function decodeOrCarryOn() {
+    return decode.call(this).catch(() => undefined);
+  };
+}
+
 const renderOnPage = async (page, deps, code, opts) => {
   const zen = isZenuml(code);
   await page.setViewport(VIEWPORT);
   await page.evaluateOnNewDocument(installSeededRandom, RANDOM_SEED);
+  await page.evaluateOnNewDocument(tolerateBrokenImages);
   if (deps.iconPacks.length > 0) await page.exposeFunction('__m2dIconPack', opts.loadIcons);
   await page.goto(pathToFileURL(deps.files.html).href);
   await page.addScriptTag({ path: deps.files.mermaid });
@@ -818,20 +831,51 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
   // -- pictures: each <image> and <img> drawn onto a canvas at natural size --
   const MAX_PICTURE = 2000;
   const pictureTimeout = (ms) => new Promise((resolve, reject) => setTimeout(() => reject(new Error('timeout')), ms));
-  const pngOf = async (url, fallback) => {
+  const loaded = (im) => new Promise((resolve, reject) => { im.onload = resolve; im.onerror = () => reject(new Error('unreadable')); });
+  // How an element shows its picture in its box: stretched to it ('fill'),
+  // fitted inside it ('meet') or cropped to cover it ('slice'), and where the
+  // picture sits along each axis when the proportions differ (0, 0.5 or 1).
+  const SVG_ALIGN = { 2: [0, 0], 3: [0.5, 0], 4: [1, 0], 5: [0, 0.5], 6: [0.5, 0.5], 7: [1, 0.5], 8: [0, 1], 9: [0.5, 1], 10: [1, 1] };
+  const CSS_FIT = { contain: 'meet', 'scale-down': 'meet', cover: 'slice' };
+  const share = (text) => { const v = parseFloat(text); return Number.isFinite(v) && /%$/.test(text) ? v / 100 : 0.5; };
+  const fitOf = (el) => {
+    if (el.tagName.toLowerCase() === 'img') {
+      const cs = getComputedStyle(el), at = cs.objectPosition.split(/\s+/);
+      return { box: [el.clientWidth, el.clientHeight], mode: CSS_FIT[cs.objectFit] || 'fill', at: [share(at[0] || ''), share(at[1] || '')] };
+    }
+    const par = el.preserveAspectRatio && el.preserveAspectRatio.baseVal, bb = safeBBox(el) || [0, 0, 0, 0];
+    const at = par ? SVG_ALIGN[par.align] : null;
+    return { box: [bb[2], bb[3]], mode: !at ? 'fill' : par.meetOrSlice === 2 ? 'slice' : 'meet', at: at || [0.5, 0.5] };
+  };
+  // The part of a w x h picture a box of the given proportions shows, as a
+  // canvas size and where the picture is drawn on it. Word stretches a picture
+  // to its box, so anything but a plain stretch is settled here.
+  const frameOf = (w, h, fit) => {
+    const boxAspect = fit.box[0] / fit.box[1], wide = w / h > boxAspect;
+    if (fit.mode === 'fill' || !(boxAspect > 0) || Math.abs(w / h / boxAspect - 1) < 0.01) return { cw: w, ch: h, x: 0, y: 0 };
+    const cover = fit.mode === 'slice';
+    const cw = wide === cover ? h * boxAspect : w, ch = wide === cover ? h : w / boxAspect;
+    return { cw, ch, x: (cw - w) * fit.at[0], y: (ch - h) * fit.at[1] };
+  };
+  const pngOf = async (url, fit) => {
     try {
       if (!url) return null;
       const im = new Image();
       if (!/^data:/i.test(url)) im.crossOrigin = 'anonymous';
+      const ready = loaded(im);
       im.src = url;
-      await Promise.race([im.decode(), pictureTimeout(10000)]);
-      const w = im.naturalWidth || fallback[0], h = im.naturalHeight || fallback[1];
+      await Promise.race([ready, pictureTimeout(10000)]);
+      const w = im.naturalWidth || fit.box[0], h = im.naturalHeight || fit.box[1];
       if (!(w > 0 && h > 0)) return null;
-      const k = Math.min(1, MAX_PICTURE / Math.max(w, h));
+      const f = frameOf(w, h, fit);
+      // Never above the size cap; a framed picture of a few pixels is drawn
+      // larger so that rounding does not change its proportions.
+      const framed = f.cw !== w || f.ch !== h;
+      const k = Math.min(MAX_PICTURE / Math.max(f.cw, f.ch), framed ? Math.max(1, 16 / Math.min(f.cw, f.ch)) : 1);
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(w * k));
-      canvas.height = Math.max(1, Math.round(h * k));
-      canvas.getContext('2d').drawImage(im, 0, 0, canvas.width, canvas.height);
+      canvas.width = Math.max(1, Math.round(f.cw * k));
+      canvas.height = Math.max(1, Math.round(f.ch * k));
+      canvas.getContext('2d').drawImage(im, f.x * k, f.y * k, w * k, h * k);
       return canvas.toDataURL('image/png');
     } catch (e) {
       return null;
@@ -839,9 +883,8 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
   };
   const picturesIn = async (root) => {
     const els = [...root.querySelectorAll('image, img')];
-    const size = (el) => { const b = el.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
     const url = (el) => (el.tagName.toLowerCase() === 'img' ? el.getAttribute('src') : hrefOf(el));
-    const pngs = await Promise.all(els.map((el) => pngOf(url(el), size(el))));
+    const pngs = await Promise.all(els.map((el) => pngOf(url(el), fitOf(el))));
     return new Map(els.map((el, k) => [el, pngs[k]]));
   };
 
