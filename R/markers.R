@@ -24,6 +24,9 @@
 # definition is known. Without one, `kind` is the fallback: a hollow marker
 # takes the nearest filled Word end. An id matching no row is a triangle,
 # unless its definition is anything but one filled polygon (then shapes).
+# Whatever the table says, a marker whose definition is known is drawn as
+# shapes when its line has no length (a Word end needs a direction) or its
+# `orient` is an angle (a Word end always follows the line).
 .line_end_table <- tibble::tribble(
   ~pattern,                                                  ~kind,      ~as_shape,
   "sequencenumber",                                          "none",     TRUE,
@@ -35,7 +38,8 @@
   "composition",                                             "diamond",  FALSE,
   "lollipop",                                                "oval",     TRUE,
   "circle",                                                  "oval",     FALSE,
-  "dependency|stick|requirement_arrow",                      "arrow",    FALSE,
+  "dependency",                                              "stealth",  FALSE,
+  "stick|requirement_arrow",                                 "arrow",    FALSE,
   "filled-head|barb",                                        "stealth",  FALSE,
   "point|arrowhead",                                         "triangle", FALSE
 )
@@ -47,14 +51,23 @@ marker_row <- function(id) {
 #' What one marker end becomes: the Word end and whether it is drawn as
 #' shapes. `spec` is its read definition, or NULL when there is none; with
 #' one, `stroke_w` is the width of the line it ends.
+#' @param zero_length TRUE when the line the marker ends has no length.
 #' @noRd
-end_plan <- function(id, spec = NULL, stroke_w = 1) {
+end_plan <- function(id, spec = NULL, stroke_w = 1, zero_length = FALSE) {
   hit <- marker_row(id)
   shape_ok <- !is.null(spec)
   kind <- if (hit == 0L) "triangle" else .line_end_table$kind[[hit]]
-  as_shape <- if (hit == 0L) shape_ok && !spec$filled_polygon else
-    shape_ok && (.line_end_table$as_shape[[hit]] || too_big_for_word(spec, kind, stroke_w))
+  by_table <- if (hit == 0L) !shape_ok || !spec$filled_polygon else
+    .line_end_table$as_shape[[hit]] || (shape_ok && too_big_for_word(spec, kind, stroke_w))
+  forced <- shape_ok && (zero_length || has_fixed_angle(spec$orient))
+  as_shape <- shape_ok && (by_table || forced)
   list(kind = if (as_shape) "none" else kind, as_shape = as_shape)
+}
+
+# Whether a marker's `orient` is an angle, not auto or auto-start-reverse.
+has_fixed_angle <- function(orient) {
+  angle <- suppressWarnings(as.numeric(orient))
+  length(angle) == 1L && !is.na(angle)
 }
 
 # Word's largest line end is about this many line widths long.
@@ -243,7 +256,7 @@ end_effect <- function(id, at, pc, track, specs) {
                size = unsized, shift = c(0, 0), shapes = NULL)
   spec <- if (!is.na(id)) specs[[id]]
   if (is.null(spec)) return(none)
-  plan <- end_plan(id, spec, pc$stroke_w)
+  plan <- end_plan(id, spec, pc$stroke_w, zero_length(pc))
   frame <- if (is.null(track) || nrow(track) == 0L) {
     list(point = c(NA_real_, NA_real_), dir = c(NA_real_, NA_real_))
   } else path_end_frame(track, at)

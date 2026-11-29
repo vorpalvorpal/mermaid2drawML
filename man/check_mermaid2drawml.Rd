@@ -12,7 +12,7 @@ when something is missing or out of date.
 }
 \description{
 Verifies that Node.js is available and that the installed Node packages
-(Mermaid, mermaid-cli and the Font Awesome icon packs; see
+(Mermaid, mermaid-cli, the icon packs and the tidy-tree layout; see
 \code{\link[=setup_mermaid2drawml]{setup_mermaid2drawml()}}) are the versions pinned by this version of
 mermaid2drawml, which is not the case after an update of the R package
 until \code{\link[=setup_mermaid2drawml]{setup_mermaid2drawml()}} is run again. Rendering functions call it

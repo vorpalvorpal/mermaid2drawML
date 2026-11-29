@@ -59,10 +59,11 @@ test_that("a fill-only path and a stroked path with the same box in one group be
 })
 
 test_that("two pieces that both fill and stroke with the same box become one shape", {
-  # Mermaid's class boxes: a straight path and a rough path, both painted.
+  # Mermaid's class boxes: a straight path and a rough path, both painted
+  # (with one fill colour: boxes of different fills are different boxes).
   items <- generic_items(in_g(list(
     fill_rect_path(10, 10, 100, 50, fill = "#AAAAAA", stroke = "#111111"),
-    rough_rect(10, 10, 100, 50, fill = "#BBBBBB", stroke = "#0000FF", stroke_w = 2)
+    rough_rect(10, 10, 100, 50, fill = "#AAAAAA", stroke = "#0000FF", stroke_w = 2)
   ), n = 5))
   s <- shapes_of(items)
   expect_equal(nrow(s), 1L)
@@ -74,7 +75,7 @@ test_that("two pieces that both fill and stroke with the same box become one sha
 test_that("three pieces with one box fold into one: first fill, last stroke and its dash", {
   items <- generic_items(in_g(list(
     prim_rect(10, 10, 100, 50, fill = "#111111", fill_a = 0.5, stroke = "#222222"),
-    prim_rect(10, 10, 100, 50, fill = "#333333", stroke = NULL),
+    prim_rect(10, 10, 100, 50, fill = "#111111", fill_a = 0.5, stroke = NULL),
     prim_rect(10, 10, 100, 50, fill = NULL, stroke = "#444444", stroke_w = 3,
               stroke_a = 0.25, dash = c(2, 2))
   ), n = 5))

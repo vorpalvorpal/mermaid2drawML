@@ -20,11 +20,13 @@ once to install the Node.js packages:
 mermaid2drawml::setup_mermaid2drawml()
 ```
 
-The packages include the Font Awesome icon packs Mermaid needs to draw icons.
-If you are upgrading from an earlier version, run `setup_mermaid2drawml()`
-again: without the icon packs, Mermaid draws a placeholder instead of an icon.
-Rendering tells you when the installed packages do not match the ones this
-version pins.
+The packages include the Font Awesome and logo icon packs Mermaid needs to
+draw icons, and the tidy-tree layout for mindmaps. If you are upgrading from
+an earlier version, run `setup_mermaid2drawml()` again: without the icon
+packs, Mermaid draws a placeholder instead of an icon, and `layout: tidy-tree`
+is not available.
+Rendering stops with a `mermaid2drawml_setup` error when the installed
+packages do not match the ones this version pins.
 
 ## Usage
 
@@ -40,6 +42,7 @@ read_docx() |>
 `mermaid_to_word()` returns the DrawingML XML (`xml`), a table of what was
 drawn (`scene$items`, one row per Word shape), and the hyperlinks and pictures
 the XML refers to (`links`, `images`). The vignette
+[Getting started](vignettes/mermaid2drawml.Rmd)
 (`vignette("mermaid2drawml")`) covers sizing, fonts, R Markdown, several
 diagrams in one document, handling problems, and building documents yourself.
 
@@ -50,7 +53,9 @@ Every type Mermaid draws is converted.
 Good:
 
 - **flowchart**: all node shapes (a Word preset where Word has the same
-  figure, otherwise the exact outline), all edge kinds, subgraphs,
+  figure and the label fits it, a freeform with the same outline where the
+  label fits the box but not the preset's text area, otherwise the exact
+  outline), all edge kinds, subgraphs,
   `classDef` / `style` / `linkStyle`, markdown labels, the ELK layout and
   the hand-drawn look (hatching is an approximation; see below).
 - **sequence**, **gantt**, **state**, **gitGraph**, **journey**, **block**,
@@ -86,8 +91,10 @@ Good, with caveats:
   under an element with opacity, such as Gantt axis ticks) is written as Word
   text-fill transparency. Word 2010 and later show it.
 - **Gradients.** Gradients on fills and lines, linear and radial, become Word
-  gradient fills. Sankey bands keep their colour ramp. Word's radial gradient
-  only approximates SVG's, so a radial one can look a little different.
+  gradient fills. Sankey bands keep their colour ramp. A two-colour linear
+  gradient gets a middle stop, so Word blends it as the browser does. Word's
+  radial gradient only approximates SVG's, so a radial one can look a little
+  different.
 - **Hyperlinks.** `click X href` links are carried over. Only `http`, `https`
   and `mailto` targets are kept. `links = "shape"` (the default) makes the
   shape the click target; it needs a relationship in the document, which
@@ -98,14 +105,24 @@ Good, with caveats:
   the browser could read them. A remote image needs network access at render
   time; if it could not be read, it is left out with a
   `mermaid2drawml_unsupported` warning. `embed_images = FALSE` leaves all
-  pictures out.
-- **Icons.** `fa:`, `fas:`, `far:` and `fab:` icons and icon nodes are drawn as
+  pictures out, with the same warning when the diagram has any.
+- **Icons.** `fa:`, `fas:`, `far:`, `fab:` and `logos:` icons and icon nodes are drawn as
   editable shapes named `mermaid:icon:<node id>`. This needs the icon packs
   that `setup_mermaid2drawml()` installs; without them Mermaid draws a
   placeholder.
+- **Maths.** A formula written between `$$` in a label (`$$x^2$$`) becomes a
+  Word equation you can click and edit, with Word's own fractions, roots,
+  powers, sums and matrices. Word sets a formula a little larger than the
+  browser does, so a text box holding one is written taller. A formula Word
+  cannot be given is written as plain text, with a
+  `mermaid2drawml_unsupported` warning.
 - **Hand-drawn look.** Hatching becomes a Word pattern fill in the hatch's
-  direction and colour. It is an approximation: Word's pattern, not Mermaid's
-  strokes.
+  direction and colour, light or dark and, for a dense hatch, over a lighter
+  background, to match how much of the shape the strokes cover. It is an
+  approximation: Word's pattern, not Mermaid's strokes.
+- **Dashes and corners.** Dashed lines keep Mermaid's own dash lengths, and
+  lines keep their line ends (butt, round or square) and corner joins (mitre,
+  round or bevel).
 
 ## Several diagrams
 
@@ -114,8 +131,9 @@ Give `render_mermaid()` or `mermaid_to_word()` a list of diagrams and they are
 rendered in one launch, so N diagrams cost about one launch instead of N. A
 character vector is still one diagram. A diagram that fails leaves its
 condition in its slot of the result. `body_add_mermaid()` takes a list too:
-it adds the diagrams in order, each as a single call would, and adds nothing
-if one of them failed.
+it adds the diagrams in order, each as a single call would. If one of them
+failed to render, it stops with that diagram's error, which names its position
+("diagram 2 of 3"), before it adds anything. The `timeout` is for each diagram.
 
 ```r
 ds <- mermaid_to_word(list("pie\n  \"a\" : 1", "flowchart LR\n  A --> B"))
@@ -132,6 +150,28 @@ complete. Either:
 - pass `links = "field"` and `embed_images = FALSE` for self-contained XML; or
 - register the relationships yourself (see `?build_diagram_xml`).
 
+## Known differences
+
+Word draws some things differently from the browser. The most visible:
+
+- A label wider than its figure is a separate text box grouped with it, so
+  move the group, not the shape.
+- Line ends Word cannot draw are small shapes grouped with their line.
+- Gradients with transparency are flattened against white.
+
+The vignette [Known differences from Mermaid](vignettes/known-differences.Rmd)
+(`vignette("known-differences")`) lists them all, with the reason
+for each and what you can do.
+
+## Page size
+
+Page sizes are A4. The default space for a diagram is A4 portrait with 1 inch
+margins, and a section the package adds (for a landscape diagram or
+`page_margins_in`) is A4. For another page, such as Letter, pass
+`page_width_in` and `page_height_in`. The
+[Getting started](vignettes/mermaid2drawml.Rmd#fitting-the-page) vignette has
+the details.
+
 ## Not supported or deferred
 
 - **Glued edges** (a moved node dragging its edges along) are deferred, and
@@ -147,9 +187,12 @@ complete. Either:
 - **Small arrowheads.** Word cannot draw a line end under 4 pt, so on a
   diagram scaled far down the arrowheads look large.
 - **Text wider than its shape's text area.** Word sets a shape's text in the
-  shape's text area, which for a circle, diamond or hexagon is narrower than
-  the shape. A label that does not fit it is a separate text box, grouped
-  with its shape.
+  shape's text area, which for a circle, diamond, hexagon, rounded
+  rectangle, parallelogram or trapezoid is narrower than the shape. A label
+  that fits the shape's box but not that area makes the figure a freeform
+  (the same outline, drawn as custom geometry) with the label inside. Only a
+  label wider than the figure is still a separate text box, grouped with its
+  shape.
 - **Links in PDF.** Shape links (`links = "shape"`) do not survive Word's
   export to PDF. Field links (`links = "field"`) do.
 - **A landscape diagram at the end of a document** is followed by an empty

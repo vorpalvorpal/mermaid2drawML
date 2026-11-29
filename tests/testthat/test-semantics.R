@@ -239,7 +239,7 @@ test_that("shape_registry() is one tibble with the documented columns", {
   expect_false(anyDuplicated(reg$shape) > 0L)
   expect_type(reg$flip_h, "logical")
   expect_type(reg$flip_v, "logical")
-  expect_true(all(reg$adj %in% c("none", "round", "slant", "hex")))
+  expect_true(all(reg$adj %in% c("none", "round", "slant", "hex", "cap")))
   expect_false(anyNA(reg$prst))
 })
 
@@ -259,9 +259,6 @@ test_that("shape_registry() maps Mermaid shape names and aliases to the same Wor
     trapezoid = "trapezoid", "trap-b" = "trapezoid",
     subroutine = "flowChartPredefinedProcess", "fr-rect" = "flowChartPredefinedProcess",
     doc = "flowChartDocument", document = "flowChartDocument",
-    docs = "flowChartMultidocument",
-    "h-cyl" = "flowChartMagneticDrum", das = "flowChartMagneticDrum",
-    "horizontal-cylinder" = "flowChartMagneticDrum",
     "lin-cyl" = "flowChartMagneticDisk", disk = "flowChartMagneticDisk",
     "lined-cylinder" = "flowChartMagneticDisk"
   )
@@ -324,20 +321,10 @@ test_that("registered shapes give their presets whatever prims drew them", {
                               bbox = c(20, 20, 100, 40)), "can"),
     subroutine = list(box_path, "flowChartPredefinedProcess"),
     doc = list(box_path, "flowChartDocument"),
-    "h-cyl" = list(box_path, "flowChartMagneticDrum"),
     "lin-cyl" = list(box_path, "flowChartMagneticDisk")
   )
   for (s in names(cases)) {
     node <- registry_shape(s, cases[[s]][[1]])
-    if (s == "h-cyl") {
-      # flowChartMagneticDrum's text rectangle is off centre (W2): the label
-      # is a text box of its own, in the node's group with the shape.
-      expect_true(is_group_node(node), info = s)
-      expect_equal(shape_paragraph_texts(text_boxes(node)[[1]]), "Label", info = s)
-      node <- xfind(node, "./wps:wsp[not(wps:txbx)]")[[1]]
-      expect_equal(shape_prst(node), cases[[s]][[2]], info = s)
-      next
-    }
     expect_true(is_wsp_node(node), info = s)
     expect_equal(shape_prst(node), cases[[s]][[2]], info = s)
     expect_equal(shape_paragraph_texts(node), "Label", info = s)

@@ -344,6 +344,28 @@ test_that("a diagram of a list that failed stops the call, naming its position, 
   expect_identical(as.character(body_doc(doc)), before)
 })
 
+test_that("a failed diagram of a list keeps its class and its fields", {
+  syntax <- list(kind = "syntax", message = "Parse error on line 2: unexpected boom")
+  local_mock_bridge(bridge_ok(bridge_array(fixture_json("pie"), failure_json(syntax),
+                                           fixture_json("pie"))))
+  codes <- list(code_pie, "flowchart TD\n A -->", code_pie)
+  err <- tryCatch(body_add_mermaid(officer::read_docx(), codes),
+                  mermaid2drawml_syntax_error = identity)
+  expect_s3_class(err, "mermaid2drawml_syntax_error")
+  expect_match(err$mermaid_message, "unexpected boom")
+  expect_match(conditionMessage(err), "diagram 2 of 3")
+
+  slow <- list(kind = "timeout", message = "Page did not finish")
+  local_mock_bridge(bridge_ok(bridge_array(fixture_json("pie"), failure_json(slow),
+                                           fixture_json("pie"))))
+  err <- tryCatch(body_add_mermaid(officer::read_docx(), codes, timeout = 60L),
+                  mermaid2drawml_timeout = identity)
+  expect_s3_class(err, "mermaid2drawml_timeout")
+  expect_equal(err$timeout, 60L)
+  expect_match(err$mermaid_message, "did not finish")
+  expect_match(conditionMessage(err), "diagram 2 of 3")
+})
+
 test_that("body_add_mermaid() on an empty list is a bad-input error", {
   local_mock_bridge()
   expect_error(body_add_mermaid(officer::read_docx(), list()),

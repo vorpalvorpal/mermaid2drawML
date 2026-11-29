@@ -15,7 +15,8 @@
 #' and parts of the diagram that cannot be drawn as shapes (`<use>`
 #' elements, pictures the browser could not read, pictures left out with
 #' `embed_images = FALSE`) a `mermaid2drawml_unsupported` one, whose `tags`
-#' field names them.
+#' field names them: `"image"` for pictures, `"math"` for a formula Word
+#' could not be given, which is written as plain text.
 #'
 #' Pictures and click links need parts of the Word document package that a
 #' paragraph's XML cannot carry. The XML refers to them by placeholder ids,
@@ -38,9 +39,15 @@
 #'   space, in inches, the diagram may fill (default: A4 portrait with 1 inch
 #'   margins). Each must be one finite positive number.
 #' @param font_scale Numeric. Multiplies every text size. Values below 1 help
-#'   when `word_font_family` is wider than the font Mermaid measured.
+#'   when `word_font_family` is wider than the font Mermaid measured. Shapes
+#'   do not grow with the text, so above 1 labels can leave their shapes.
 #' @param word_font_family Character. Font for all text. Default `NULL`: the
 #'   font the browser used, which is the one the labels were measured in.
+#'   Equations (`$$...$$` formulas) stay in Cambria Math. Whether a label fits
+#'   its shape is decided when the scene is built, from this font and
+#'   `font_scale`. If `x` is a ready-made scene, it keeps the slack it was
+#'   built with, and a `word_font_family` or `font_scale` given here does not
+#'   change which labels fit.
 #' @param align Horizontal alignment of the drawing: `"center"`, `"left"` or
 #'   `"right"`.
 #' @param max_scale Numeric. Largest size, as a multiple of Mermaid's own
@@ -90,7 +97,10 @@ build_diagram_xml <- function(x, start_id = 1L, page_width_in = NULL,
   items <- scene$items
   left_out <- !isTRUE(embed_images) && any(items$kind == "image")
   if (left_out) items <- without_images(items)
-  warn_unsupported(unique(c(scene$unsupported, if (left_out) "image")))
+  settled <- settle_math(items)
+  items <- settled$items
+  warn_unsupported(unique(c(scene$unsupported, if (left_out) "image",
+                            if (settled$broken) "math")))
 
   vb <- scene$viewbox
   scale <- diagram_scale(vb, page_width_in, page_height_in, max_scale)
@@ -112,7 +122,8 @@ build_diagram_xml <- function(x, start_id = 1L, page_width_in = NULL,
   inline <- dml_inline(w, h, group,
                        descr = first_text(alt_text, scene$desc, scene$title) %||% "",
                        title = first_text(scene$title))
-  drawing <- number_ids(dml_paragraph(align, inline, indents = FALSE, namespaces = TRUE),
+  drawing <- number_ids(dml_paragraph(align, inline, indents = FALSE, namespaces = TRUE,
+                                      math = settled$any),
                         start_id)
   c(drawing, list(links = parts$links, images = parts$images))
 }
@@ -330,27 +341,186 @@ picture_xml <- function(it, items, origin, ctx) {
 # Item kinds with markup of their own; every other kind is a wps:wsp.
 .item_writers <- list(group = group_xml, image = picture_xml)
 
-# A preset from the ratio of the first dash to the stroke width: up to 1.5
-# dotted, 3.5 short dashes, 6 dashes, longer ones long dashes.
-.dash_presets <- tibble::tibble(upto = c(1.5, 3.5, 6, Inf),
-                                prst = c("sysDot", "sysDash", "dash", "lgDash"))
+# Word draws a custom dash in 100000ths of the line's written width.
+.dash_unit <- 100000
+# No dash or gap is written shorter than this.
+.dash_min <- 1000
 
-dash_preset <- function(dash, stroke_w) {
-  if (length(dash) == 0L || !any(dash > 0) || !isTRUE(stroke_w > 0)) return(NA_character_)
-  ratio <- dash[[1]] / stroke_w
-  .dash_presets$prst[[findInterval(ratio, .dash_presets$upto, left.open = TRUE) + 1L]]
+#' The a:custDash of a dashed item: a tibble of `d` and `sp`, one row per
+#' dash and gap, in 100000ths of the written line width; NULL for a solid
+#' line
+#'
+#' Mermaid's dash lengths are kept: each px is `scale` EMU, whatever the line
+#' is lifted to. A dash array of odd length is taken twice over. With round
+#' caps Word's dash is the visible one, caps included, so the caps are added
+#' to it and taken from the gap; when they close a gap the line is solid.
+#' @param dash Dash array, root px (dash, gap, dash, gap, ...).
+#' @param cap "butt", "round" or "square".
+#' @param w_px The stroke width, px.
+#' @param line_w The written width, EMU.
+#' @param scale EMU per px.
+#' @noRd
+custom_dash <- function(dash, cap, w_px, line_w, scale) {
+  dash <- pmax(0, as.numeric(dash))
+  if (length(dash) == 0L || !any(dash > 0) || !isTRUE(line_w > 0)) return(NULL)
+  if (length(dash) %% 2L == 1L) dash <- rep(dash, 2L)
+  dashes <- dash[c(TRUE, FALSE)] * scale
+  gaps <- dash[c(FALSE, TRUE)] * scale
+  cap_w <- if (identical(cap, "round")) w_px * scale else 0
+  d <- (dashes + cap_w) / line_w * .dash_unit
+  sp <- (gaps - cap_w) / line_w * .dash_unit
+  if (any(sp <= 0)) return(NULL)
+  tibble::tibble(d = pmax(.dash_min, round(d)), sp = pmax(.dash_min, round(sp)))
 }
 
 #' The geometry element of a drawn item: its preset, its outline in EMU
 #' relative to its box, or a plain rectangle for a free text box
 #' @noRd
 geometry_xml <- function(it, w, h, s) {
+  if (isTRUE(it$freeform) && it$prst %in% .freeform_presets) {
+    return(dml_freeform_geom(it$prst, it$adj))
+  }
   if (!is.na(it$prst)) return(dml_prst_geom(it$prst, it$adj))
   if (is.null(it$path)) return(dml_prst_geom("rect"))
-  local <- path_map_points(it$path, function(x, y) list(x = (x - it$x) * s, y = (y - it$y) * s))
+  to_local <- function(path) path_map_points(path, function(x, y) list(x = (x - it$x) * s, y = (y - it$y) * s))
+  local <- to_local(it$path)
+  # A filled non-zero outline is written one a:path per loop (fill_loops()).
   # Word puts a line end on every sub-path of one a:path (a hand-drawn edge,
-  # which rough.js strokes twice, would show four heads).
+  # which rough.js strokes twice, would show four heads), so an item with a
+  # line end is written one a:path per sub-path.
+  # The loops are found in px (a revisit is within 0.01 px), then written in EMU.
+  loops <- fill_loops(it)
+  if (length(loops) > 1L) return(dml_cust_geom(local, w, h, parts = purrr::map(loops, to_local)))
   dml_cust_geom(local, w, h, split = has_line_end(it))
+}
+
+#' The a:paths a filled outline is written as, one per same-winding loop
+#'
+#' SVG fills by the non-zero rule: loops that all wind the same way (a
+#' subroutine's inner and outer rectangle, a cylinder's top ellipse and its
+#' body) are filled everywhere. Word fills one a:path by the even-odd rule,
+#' leaving doubly covered parts empty, but fills each of several a:paths on
+#' its own. Mermaid draws such figures as one sub-path that returns to a
+#' vertex it has visited and carries on, so the outline is cut into loops
+#' (path_loops()), not just by sub-path. A loop wound the other way (a real
+#' hole) stays in the a:path of the loop that contains it, and a loop of no
+#' area stays with the loop it hangs from. An even-odd or unfilled outline is
+#' written as it came.
+#' @return A list of paths, one per a:path, or NULL when the outline is
+#'   written whole.
+#' @noRd
+fill_loops <- function(it) {
+  if (is.na(it$fill) || !identical(it$fill_rule, "nonzero") || is.null(it$path)) return(NULL)
+  group_loops(path_loops(it$path))
+}
+
+# Two points are one vertex when they lie within this many px.
+.vertex_tol <- 0.01
+# A loop whose area is below this many px squared has no area.
+.area_tol <- 1e-6
+
+#' A path cut into closed loops
+#'
+#' Walking each sub-path, whenever the current point coincides with a vertex
+#' already on the open chain, the segments since that vertex are cut out as a
+#' loop of their own and the walk carries on from that vertex. What remains
+#' at the end of the sub-path is the last loop, closed only if the source
+#' closed the sub-path.
+#' @return A list of paths: the loops, in the order they were cut.
+#' @noRd
+path_loops <- function(path) {
+  purrr::list_flatten(purrr::map(subpaths(path), sub_path_loops))
+}
+
+sub_path_loops <- function(sp) {
+  step <- function(state, i) {
+    chain <- state$chain
+    near <- which(hypot(sp$x[chain] - sp$x[i], sp$y[chain] - sp$y[i]) <= .vertex_tol)
+    if (length(near) == 0L) return(list(chain = c(chain, i), cut = state$cut))
+    k <- max(near)
+    loop <- list(start = chain[k], rows = c(chain[-seq_len(k)], i), closed = TRUE)
+    list(chain = chain[seq_len(k)], cut = c(state$cut, list(loop)))
+  }
+  segs <- which(sp$cmd %in% c("L", "C"))
+  end <- purrr::reduce(segs, step, .init = list(chain = 1L, cut = list()))
+  last <- if (length(end$chain) > 1L) {
+    list(list(start = end$chain[1L], rows = end$chain[-1L], closed = any(sp$cmd == "Z")))
+  }
+  purrr::map(c(end$cut, last), function(l) loop_path(sp, l$start, l$rows, l$closed))
+}
+
+# A loop as a path: a moveTo at its start vertex and its segments, closed
+# only if it ends where it starts or the source closed it. Word strokes an
+# a:close, so closing an open loop would draw a chord; it fills an open one
+# across its mouth without drawing that edge.
+loop_path <- function(sp, start, rows, closed) {
+  purrr::list_rbind(list(
+    path_tbl("M", x = sp$x[start], y = sp$y[start]),
+    sp[rows, ],
+    if (closed) path_tbl("Z")
+  ))
+}
+
+hypot <- function(dx, dy) sqrt(dx^2 + dy^2)
+
+#' Loops grouped into the a:paths they are written as
+#'
+#' The loops that wind as the largest one does each get an a:path. A loop
+#' wound the other way goes into the smallest of those that contains it (a
+#' hole), or is an a:path of its own when none does. A loop of no area is
+#' written, unclosed, in the a:path of the loop before it (the first, if it
+#' comes first).
+#' @return A list of paths, or NULL when there is one a:path.
+#' @noRd
+group_loops <- function(loops) {
+  areas <- purrr::map_dbl(loops, signed_area)
+  solid <- abs(areas) > .area_tol
+  if (sum(solid) < 2L) return(NULL)
+  main <- solid & sign(areas) == sign(areas[which.max(abs(areas))])
+  host <- seq_along(loops)
+  host[!main & solid] <- purrr::map_int(which(!main & solid), function(i) {
+    inside <- which(main & purrr::map_lgl(seq_along(loops), function(j) loop_contains(loops[[j]], loops[[i]])))
+    if (length(inside) == 0L) i else inside[which.min(abs(areas[inside]))]
+  })
+  # A loop of no area follows the last loop with area before it.
+  prev <- cummax(ifelse(solid, seq_along(loops), 0L))
+  nxt <- which(solid)[1L]
+  host[!solid] <- ifelse(prev[!solid] > 0L, host[pmax(prev[!solid], 1L)], host[nxt])
+  heads <- sort(unique(host[solid & host == seq_along(loops)]))
+  purrr::map(heads, function(h) {
+    mine <- which(host == h)
+    purrr::list_rbind(purrr::map(mine, function(i) {
+      if (solid[i]) loops[[i]] else loops[[i]][loops[[i]]$cmd != "Z", ]
+    }))
+  })
+}
+
+# Whether the average of a loop's vertices lies inside another loop's polygon.
+loop_contains <- function(outer, inner) {
+  pts <- function(l) l[l$cmd != "Z", ]
+  o <- pts(outer)
+  i <- pts(inner)
+  px <- mean(i$x)
+  py <- mean(i$y)
+  j <- c(nrow(o), seq_len(nrow(o) - 1L))
+  crosses <- (o$y > py) != (o$y[j] > py) &
+    px < (o$x[j] - o$x) * (py - o$y) / (o$y[j] - o$y) + o$x
+  sum(crosses, na.rm = TRUE) %% 2L == 1L
+}
+
+# The signed area of a loop's polygon through its points (control points
+# of curves included): positive when it runs clockwise with y down.
+signed_area <- function(path) {
+  pts <- path[path$cmd != "Z", ]
+  x <- as.vector(t(cbind(pts$x1, pts$x2, pts$x)))
+  y <- as.vector(t(cbind(pts$y1, pts$y2, pts$y)))
+  keep <- !is.na(x) & !is.na(y)
+  x <- x[keep]
+  y <- y[keep]
+  n <- length(x)
+  if (n < 3L) return(0)
+  next_i <- c(seq_len(n)[-1L], 1L)
+  sum(x * y[next_i] - x[next_i] * y) / 2
 }
 
 # A connector cannot hold text or a fill, so an open outline that took a label
@@ -360,33 +530,82 @@ shape_role <- function(it) {
   if (isFALSE(it$closed) && is.na(it$fill) && is.null(it$text)) "connector" else "shape"
 }
 
+# Whether an item is a free text box written wider and wrapped (X3).
+widened <- function(it) it$kind == "text" && it$text$align %in% c("center", "right")
+
+# Whether an item is a free text box holding a formula. Word's formula can be
+# a quarter taller than the browser's, and a text box shorter than the
+# formula clips it: such a box is written 1.3 times as tall about its centre,
+# and a left-aligned one is widened (to the right) like the others.
+math_box <- function(it) it$kind == "text" && text_has_math(it$text)
+
+# Whether an item's box is written wider than the browser's: widened() ones,
+# which Word wraps, and a left-aligned formula box, which it does not.
+wider <- function(it) widened(it) || math_box(it)
+
+# The box c(x, y, w, h), root px, an item is written in. A free text box is
+# unwrapped, so Word sets its text from the left edge: a centred or right-
+# aligned one is written wider and wrapped, about the same centre or right
+# edge, so that text Word sets wider than the browser measured does not
+# drift. The extra width is invisible (no fill, no line). A rotated box
+# turns about its centre, so a right edge is kept by moving the centre back
+# along the text's own direction.
+written_box <- function(it, style) {
+  box <- c(it$x, it$y, it$w, it$h)
+  if (!wider(it)) return(box)
+  wide <- it$w * as.numeric(text_slack(style$font_family, style$font_scale)) * 1.25 + 4
+  tall <- if (math_box(it)) it$h * 1.3 else it$h
+  # the edge that stays: the right one, the left one, else the centre
+  back <- switch(it$text$align, right = (wide - it$w) / 2, left = -(wide - it$w) / 2, 0)
+  a <- it$rot * pi / 180
+  centre <- c(it$x + it$w / 2, it$y + it$h / 2) - back * c(cos(a), sin(a))
+  c(centre[[1]] - wide / 2, centre[[2]] - tall / 2, wide, tall)
+}
+
+# The span c(left, right), across, px, that Word centres an item's text in:
+# a merged text's body is the shape less the text rectangle's gap and the
+# insets, a free text's its own box.
+text_body <- function(it) {
+  if (it$kind == "text") return(c(it$text$box[[1]], it$text$box[[1]] + it$text$box[[3]]))
+  gap <- if (isTRUE(it$freeform)) NA_real_ else
+    figure_text_rect(it$prst, it$adj, it$w, it$h)[["offset"]]
+  body_span(c(it$x, it$y, it$w, it$h), it$text$insets, if (is.na(gap)) 0 else gap)
+}
+
 shape_xml <- function(it, items, origin, ctx) {
   s <- ctx$scale
-  w <- emu_size(it$w, s)
-  h <- emu_size(it$h, s)
   free_text <- it$kind == "text"
+  box <- written_box(it, ctx$style)
+  w <- emu_size(box[[3]], s)
+  h <- emu_size(box[[4]], s)
   stroked <- !free_text && !is.na(it$stroke)
   line_w <- if (stroked) line_emu(it$stroke_w, ctx) else 0
   frame <- list(box = c(it$x, it$y, it$w, it$h), rot = it$rot, flip_h = it$flip_h,
                 flip_v = it$flip_v)
   sp_pr <- c(
-    dml_xfrm(emu(it$x - origin[[1]], s), emu(it$y - origin[[2]], s), w, h,
+    dml_xfrm(emu(box[[1]] - origin[[1]], s), emu(box[[2]] - origin[[2]], s), w, h,
              rot = it$rot, flip_h = it$flip_h, flip_v = it$flip_v),
     geometry_xml(it, w, h, s),
     paint_xml(if (free_text) NA_character_ else it$fill, it$fill_a, it$fill_grad,
-              it$fill_pattern, frame),
+              it$fill_pattern, frame, bg = if (!free_text) it$fill_bg),
     dml_ln(line_w,
            if (stroked) paint_xml(it$stroke, it$stroke_a, it$stroke_grad, NA_character_, frame),
-           dash = dash_preset(it$dash, it$stroke_w), head = it$head, tail = it$tail,
+           dash = custom_dash(it$dash, it$cap, it$stroke_w, line_w, s),
+           cap = it$cap, join = it$join, miter_limit = it$miter_limit,
+           head = it$head, tail = it$tail,
            head_size = end_sizes(it$head_len, it$head_w, s, line_w),
            tail_size = end_sizes(it$tail_len, it$tail_w, s, line_w))
   )
   has_text <- !is.null(it$text) && length(it$text$rows) > 0L
+  wrapped <- isTRUE(it$text$wrap) || widened(it)
   dml_wsp(
     it$name, shape_role(it), sp_pr,
-    txbx = if (has_text) dml_txbx(it$text, ctx$style, href = ctx$field_href(it$href)),
+    txbx = if (has_text) {
+      dml_txbx(it$text, ctx$style, body = text_body(it), wrapped = wrapped,
+               href = ctx$field_href(it$href))
+    },
     body_pr = if (has_text) {
-      dml_body_pr(emu(it$text$insets, s), it$text$valign, wrap = isTRUE(it$text$wrap))
+      dml_body_pr(emu(it$text$insets, s), it$text$valign, wrap = wrapped)
     } else {
       xml_tag("wps:bodyPr")
     },
@@ -413,9 +632,10 @@ one_colour <- function(stops) {
 #' The fill element of a fill or stroke
 #' @param frame list(box = c(x, y, w, h), rot, flip_h, flip_v) in root px:
 #'   the item a gradient is expressed in.
+#' @param bg The background colour of a pattern, "RRGGBB", NA for none.
 #' @noRd
-paint_xml <- function(color, alpha, grad, pattern, frame) {
-  paint <- list(color = color, alpha = alpha, grad = grad, pattern = pattern)
+paint_xml <- function(color, alpha, grad, pattern, frame, bg = NA_character_) {
+  paint <- list(color = color, alpha = alpha, grad = grad, pattern = pattern, bg = bg %||% NA_character_)
   .paint_writers[[paint_kind(color, grad, pattern)]](paint, frame)
 }
 
@@ -426,7 +646,7 @@ paint_xml <- function(color, alpha, grad, pattern, frame) {
     s <- paint$grad$stops
     if (is.null(s)) dml_fill(paint$color, paint$alpha) else dml_fill(s$color[[1]], s$alpha[[1]])
   },
-  pattern = function(paint, frame) dml_patt_fill(paint$pattern, paint$color, paint$alpha),
+  pattern = function(paint, frame) dml_patt_fill(paint$pattern, paint$color, paint$alpha, paint$bg),
   linear = function(paint, frame) {
     g <- linear_in_frame(paint$grad, frame)
     dml_grad_fill(g$stops, ang = g$ang)
@@ -470,7 +690,7 @@ linear_in_frame <- function(g, frame) {
   along <- sum(p1 * u) + g$stops$o * len
   share <- if (extent > 0) (along - min(proj)) / extent else g$stops$o
   ang <- round((atan2(u[[2]], u[[1]]) * 180 / pi) %% 360 * 60000) %% 21600000
-  list(ang = ang, stops = grad_stops(g$stops, pmin(1, pmax(0, share))))
+  list(ang = ang, stops = with_middle_stop(grad_stops(g$stops, pmin(1, pmax(0, share)))))
 }
 
 #' A radial gradient in an item's frame: its centre as a:fillToRect insets
@@ -494,6 +714,19 @@ grad_stops <- function(stops, share) {
   vctrs::new_data_frame(list(pos = share * 100000,
                              color = over_white(stops$color, stops$alpha),
                              alpha = rep(1, nrow(stops))))
+}
+
+# Word blends exactly two stops in linear light, and three or more in sRGB as
+# the browser does: two stops get a third between them, at the mean position,
+# in the mean of the two written colours.
+with_middle_stop <- function(stops) {
+  if (nrow(stops) != 2L) return(stops)
+  mean_channels <- floor(rowMeans(cbind(hex_channels(stops$color[[1]]),
+                                        hex_channels(stops$color[[2]]))) + 0.5)
+  middle <- vctrs::new_data_frame(list(
+    pos = mean(stops$pos), color = paste(sprintf("%02X", as.integer(mean_channels)), collapse = ""),
+    alpha = 1))
+  vctrs::vec_rbind(stops[1, ], middle, stops[2, ])
 }
 
 #' Colours "RRGGBB" of alpha `alpha` as they look over white: c * a + 255 *

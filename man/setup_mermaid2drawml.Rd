@@ -29,6 +29,11 @@ are installed into a user-local directory
 \item \code{mermaid}, the diagram library itself;
 \item the Font Awesome 6 icon packs \verb{@iconify-json/fa6-solid},
 \verb{@iconify-json/fa6-regular} and \verb{@iconify-json/fa6-brands}, which draw
-the \verb{fa:}, \verb{fas:}, \verb{far:} and \verb{fab:} icons a diagram names.
+the \verb{fa:}, \verb{fas:}, \verb{far:} and \verb{fab:} icons a diagram names;
+\item \verb{@iconify-json/logos}, the logo icon pack, which draws \verb{logos:} icons
+such as \code{logos:aws-lambda} in an architecture diagram;
+\item \verb{@mermaid-js/layout-tidy-tree}, the tidy-tree layout, which lays a
+mindmap out as a tidy tree when its front matter says
+\code{layout: tidy-tree}.
 }
 }

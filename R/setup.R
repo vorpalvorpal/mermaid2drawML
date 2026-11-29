@@ -58,7 +58,12 @@ installed_version <- function(dir) {
 #' - `mermaid`, the diagram library itself;
 #' - the Font Awesome 6 icon packs `@iconify-json/fa6-solid`,
 #'   `@iconify-json/fa6-regular` and `@iconify-json/fa6-brands`, which draw
-#'   the `fa:`, `fas:`, `far:` and `fab:` icons a diagram names.
+#'   the `fa:`, `fas:`, `far:` and `fab:` icons a diagram names;
+#' - `@iconify-json/logos`, the logo icon pack, which draws `logos:` icons
+#'   such as `logos:aws-lambda` in an architecture diagram;
+#' - `@mermaid-js/layout-tidy-tree`, the tidy-tree layout, which lays a
+#'   mindmap out as a tidy tree when its front matter says
+#'   `layout: tidy-tree`.
 #'
 #' @param upgrade Logical. If `TRUE`, passes `--prefer-online` to npm to
 #'   force fresh downloads. Default `FALSE`.
@@ -142,7 +147,7 @@ setup_problems <- function(packages) {
 #' Check that mermaid2drawml's Node.js setup is complete
 #'
 #' Verifies that Node.js is available and that the installed Node packages
-#' (Mermaid, mermaid-cli and the Font Awesome icon packs; see
+#' (Mermaid, mermaid-cli, the icon packs and the tidy-tree layout; see
 #' [setup_mermaid2drawml()]) are the versions pinned by this version of
 #' mermaid2drawml, which is not the case after an update of the R package
 #' until [setup_mermaid2drawml()] is run again. Rendering functions call it

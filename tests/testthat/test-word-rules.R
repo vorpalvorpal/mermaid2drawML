@@ -144,10 +144,9 @@ for (fig in fit_figures) {
     expect_true(it$text[[1]]$wrap)
   })
 
-  test_that(paste0("W2: text too wide for the text rectangle is a free text box over ", fig), {
+  test_that(paste0("W2: text too wide for the whole box is a free text box over ", fig), {
     spec <- fig_spec(fig)
-    avail <- fig_share(fig) * spec$box[3]
-    tw <- 1.15 * avail
+    tw <- 1.15 * spec$box[3]
     doc <- fig_xml(spec, tw)
     expect_equal(text_state(doc), "free")
     shapes <- all_wsp(doc)
@@ -156,7 +155,8 @@ for (fig in fit_figures) {
     fig_wsp <- purrr::detect(as.list(shapes), function(s) is_missing_node(xfirst(s, "./wps:txbx")))
     expect_false(is.null(fig_wsp))
     expect_true(is_missing_node(xfirst(fig_wsp, "./wps:txbx")))
-    expect_equal(body_pr(box)[["wrap"]], "none")
+    # centred, so written wider and wrapped about its centre (X3)
+    expect_equal(body_pr(box)[["wrap"]], "square")
     expect_equal(shape_paragraph_texts(box), "Label")
     # in the same Word group as the figure
     expect_equal(xml2::xml_path(xml2::xml_parent(box)),
@@ -173,6 +173,25 @@ for (fig in fit_figures) {
     expect_equal(sh$label, "")
     expect_equal(tx$parent, sh$parent)
     expect_false(is.na(tx$parent))
+  })
+}
+
+for (fig in c("ellipse", "diamond", "hexagon")) {
+  test_that(paste0("W2: text too wide for the text rectangle but not the box is a freeform ", fig), {
+    spec <- fig_spec(fig)
+    avail <- fig_share(fig) * spec$box[3]
+    tw <- 1.15 * avail
+    doc <- fig_xml(spec, tw)
+    expect_equal(text_state(doc), "wrapped")
+    s <- the_wsp(doc)
+    expect_true(shape_is_custom(s))
+    expect_equal(shape_paragraph_texts(s), "Label")
+    expect_length(text_boxes(doc), 0L)
+    items <- build_scene(fig_render(spec, tw))$items
+    it <- items[has_text(items), ]
+    expect_equal(nrow(it), 1L)
+    expect_true(it$freeform)
+    expect_equal(nrow(texts_of(items)), 0L)
   })
 }
 
@@ -209,10 +228,13 @@ test_that("W2: rect labels at the new boundaries: 0.95 wrapped, 0.97 and 1.02 an
   expect_equal(text_state(fig_xml(spec, 1.08 * 120)), "tight")
 })
 
-test_that("W2: a 115 x 50 hexagon (share 0.746): 0.70 of the width fits, 0.73 is free", {
+test_that("W2: a 115 x 50 hexagon (share 0.746): 0.70 of the width fits, 0.73 is a freeform, 1.05 is free", {
   spec <- fig_spec("hexagon")
   expect_equal(text_state(fig_xml(spec, 0.70 * 115)), "wrapped")   # 0.728 <= 0.746
-  expect_equal(text_state(fig_xml(spec, 0.73 * 115)), "free")      # 0.759 > 0.746
+  expect_false(shape_is_custom(the_wsp(fig_xml(spec, 0.70 * 115))))
+  expect_equal(text_state(fig_xml(spec, 0.73 * 115)), "wrapped")   # 0.759 > 0.746, <= 1
+  expect_true(shape_is_custom(the_wsp(fig_xml(spec, 0.73 * 115))))
+  expect_equal(text_state(fig_xml(spec, 1.05 * 115)), "free")      # 1.092 > 1
 })
 
 test_that("W2: a rect label more than 10 % over its box is a free text box", {
@@ -221,9 +243,11 @@ test_that("W2: a rect label more than 10 % over its box is a free text box", {
 })
 
 test_that("W2: tightness is for figures whose text rectangle is the box", {
+  # as wide as a rect's tight label: an ellipse has no tight case, so too wide
+  # for its box is a free text box
   spec <- fig_spec("ellipse")
-  avail <- 0.707 * 120
-  expect_equal(text_state(fig_xml(spec, 1.04 * avail)), "free")
+  expect_equal(text_state(fig_xml(fig_spec("rect"), 1.04 * 120)), "tight")
+  expect_equal(text_state(fig_xml(spec, 1.04 * 120)), "free")
 })
 
 test_that("W2: the same label fits at slack 1.04 and not with a font override (1.15)", {
@@ -231,7 +255,15 @@ test_that("W2: the same label fits at slack 1.04 and not with a font override (1
   avail <- 0.707 * 120
   tw <- 0.92 * avail      # 0.957 of the width at 1.04, 1.058 at 1.15
   expect_equal(text_state(fig_xml(spec, tw)), "wrapped")
-  expect_equal(text_state(fig_xml(spec, tw, word_font_family = "Segoe UI")), "free")
+  expect_false(shape_is_custom(the_wsp(fig_xml(spec, tw))))
+  # with the override it no longer fits the text rectangle: a freeform (X1)
+  seg <- fig_xml(spec, tw, word_font_family = "Segoe UI")
+  expect_equal(text_state(seg), "wrapped")
+  expect_true(shape_is_custom(the_wsp(seg)))
+  # and a label that fits the box only at 1.04 is free with the override
+  tw_wide <- 0.95 * 120   # 0.988 of the box at 1.04, 1.0925 at 1.15
+  expect_equal(text_state(fig_xml(spec, tw_wide)), "wrapped")
+  expect_equal(text_state(fig_xml(spec, tw_wide, word_font_family = "Segoe UI")), "free")
   # a scene built directly keeps the 1.04 slack
   items <- build_scene(fig_render(spec, tw))$items
   expect_equal(nrow(texts_of(items)), 0L)
@@ -242,11 +274,17 @@ test_that("W2: font_scale multiplies the slack, with or without a font override"
   avail <- 0.707 * 120
   tw <- 0.92 * avail
   expect_equal(text_state(fig_xml(spec, tw, font_scale = 1)), "wrapped")
-  expect_equal(text_state(fig_xml(spec, tw, font_scale = 1.1)), "free")     # 1.01 * 1.1
+  # 1.01 * 1.1 no longer fits the text rectangle: a freeform
+  scaled <- fig_xml(spec, tw, font_scale = 1.1)
+  expect_equal(text_state(scaled), "wrapped")
+  expect_true(shape_is_custom(the_wsp(scaled)))
+  # and 0.95 of the box is free at 1.1 (1.14 of the box)
+  expect_equal(text_state(fig_xml(spec, 0.95 * 120, font_scale = 1.1)), "free")
   # smaller text needs less room: 1.05 of the width is too wide at 1.04, fine at 0.936
   tw2 <- 1.05 * avail
-  expect_equal(text_state(fig_xml(spec, tw2)), "free")
+  expect_true(shape_is_custom(the_wsp(fig_xml(spec, tw2))))
   expect_equal(text_state(fig_xml(spec, tw2, font_scale = 0.9)), "wrapped")
+  expect_false(shape_is_custom(the_wsp(fig_xml(spec, tw2, font_scale = 0.9))))
 })
 
 test_that("W2: a rect label that is wrapped at slack 1.04 may be tight or free with a font override", {
@@ -256,10 +294,13 @@ test_that("W2: a rect label that is wrapped at slack 1.04 may be tight or free w
   expect_equal(text_state(fig_xml(spec, tw, word_font_family = "Segoe UI")), "tight")
 })
 
-test_that("W2: off-centre text in a narrow figure is a free text box", {
+test_that("W2: off-centre text in a narrow figure is a freeform with an inset", {
   spec <- fig_spec("ellipse")
-  # 30 px wide, 10 px from the left edge: it fits the rectangle but leans on one side
-  expect_equal(text_state(fig_xml(spec, 30, tx = 30)), "free")
+  # 30 px wide, 10 px from the left edge: it fits the rectangle but leans on one
+  # side, so the preset cannot hold it: a freeform whose box it fits (X1)
+  off <- fig_xml(spec, 30, tx = 30)
+  expect_equal(text_state(off), "wrapped")
+  expect_true(shape_is_custom(the_wsp(off)))
   # a figure whose text rectangle is the whole box takes the same label with an inset
   expect_equal(text_state(fig_xml(fig_spec("rect"), 30, tx = 30)), "wrapped")
 })
@@ -283,8 +324,8 @@ test_that("W2: a rect keeps its insets in full; a roundRect reduces them by 0.29
   expect_equal(body_pr(s)[["lIns"]], "0")
 })
 
-test_that("W2: a free text box is written as before", {
-  doc <- generic_doc(list(prim_text("Free", x = 30, y = 40, w = 50, h = 20)))
+test_that("W2: a left-aligned free text box is written as before", {
+  doc <- generic_doc(list(prim_text("Free", x = 30, y = 40, w = 50, h = 20, anchor = "start")))
   box <- the_wsp(doc)
   expect_equal(xattr(xfirst(box, "./wps:cNvSpPr"), "txBox"), "1")
   expect_equal(shape_fill(box)$kind, "none")
@@ -320,9 +361,14 @@ for_each_fixture("W2: a painted shape holding text is wrapped, or tight with a f
     expect_equal(bad, character())
 })
 
-for_each_fixture("W2: every free text box (txBox) has wrap none", function(name) {
-  wraps <- purrr::map_chr(as.list(text_boxes(fixture_doc(name))), function(s) body_pr(s)[["wrap"]])
-  expect_true(all(wraps == "none"))
+# A left-aligned free text box is unwrapped; a centred or right-aligned one is
+# written wider and wrapped (X3).
+for_each_fixture("W2: every free text box (txBox) has wrap none, or square when centred or right-aligned",
+                 function(name) {
+  boxes <- as.list(text_boxes(fixture_doc(name)))
+  wraps <- purrr::map_chr(boxes, function(s) body_pr(s)[["wrap"]])
+  aligned <- purrr::map_chr(boxes, function(s) xattr(xfirst(s, ".//w:p[1]/w:pPr/w:jc"), "w:val"))
+  expect_equal(unname(wraps), unname(as.character(ifelse(aligned == "left", "none", "square"))))
 })
 
 # -- W3. Kerning ----------------------------------------------------------------
@@ -498,7 +544,9 @@ test_that("W5: the same path without a line end is one a:path", {
 })
 
 test_that("W5: a filled closed path with a hole and no line end stays one a:path", {
-  p <- prim_path("M10,10 L110,10 L110,60 L10,60 Z M30,20 L90,20 L90,50 L30,50 Z",
+  # the inner loop runs the other way round: a real hole (two loops that wind
+  # the same way are filled whole and written one a:path each, S6)
+  p <- prim_path("M10,10 L110,10 L110,60 L10,60 Z M30,20 L30,50 L90,50 L90,20 Z",
                  fill = "#AAAAAA", stroke = "#333333")
   expect_equal(path_count(p), 1L)
 })
@@ -571,7 +619,8 @@ test_that("W7: stops with alpha below 1 are blended over white and lose a:alpha"
   expect_length(xfind(doc, "//a:gs//a:alpha"), 0L)
   g <- grad_of(shape_sppr(all_wsp(doc)[[1]]))
   expect_false(is.null(g))
-  expect_equal(g$stops$color, c("FF8080", "0000FF"))
+  # (a two-stop linear gradient also has a middle stop, L3)
+  expect_equal(g$stops$color[c(1, 3)], c("FF8080", "0000FF"))
   expect_true(all(is.na(g$stops$alpha)))
 })
 
@@ -580,7 +629,7 @@ test_that("W7: the blend is c * a + 255 * (1 - a) per channel, rounded", {
   g <- grad_of(shape_sppr(all_wsp(doc)[[1]]))
   blend <- function(rgb, a) sprintf("%02X", as.integer(round(rgb * a + 255 * (1 - a))))
   expect_equal(g$stops$color[[1]], paste0(blend(c(0, 0, 255), 0.25), collapse = ""))
-  expect_equal(g$stops$color[[2]], paste0(blend(c(16, 32, 48), 0.75), collapse = ""))
+  expect_equal(g$stops$color[[3]], paste0(blend(c(16, 32, 48), 0.75), collapse = ""))
 })
 
 test_that("W7: the item moves to the front of its siblings, keeping the others' order", {
@@ -610,7 +659,7 @@ test_that("W7: a gradient whose stops are all opaque is untouched and stays in p
   expect_equal(shape_fill(shapes[[1]])$color, "00FF00")
   g <- grad_of(shape_sppr(shapes[[2]]))
   expect_false(is.null(g))
-  expect_equal(g$stops$color, c("FF0000", "0000FF"))
+  expect_equal(g$stops$color[c(1, 3)], c("FF0000", "0000FF"))
   expect_equal(shape_fill(shapes[[3]])$color, "FFFF00")
 })
 

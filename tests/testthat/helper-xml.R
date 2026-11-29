@@ -75,7 +75,11 @@ descendant_names <- function(node) {
   setdiff(n, shape_name(node))
 }
 
-all_wsp <- function(doc) xfind(doc, "//wps:wsp")
+# The drawing's shapes: every wps:wsp but the invisible `mermaid:frame` that is
+# the root group's first child (it covers the group's child space so that Word
+# places the drawing as declared; it is no part of what was drawn). Tests of
+# the frame itself look for it by name.
+all_wsp <- function(doc) xfind(doc, "//wps:wsp[not(wps:cNvPr/@name = 'mermaid:frame')]")
 
 # The one wps:wsp of a drawing; fails the test when there is not exactly one.
 the_wsp <- function(doc) {
@@ -304,7 +308,9 @@ run_rows <- function(paras) {
 
 shape_runs <- function(node) run_rows(shape_paragraphs(node))
 
-# Paragraph properties a text paragraph must carry: single spacing, no indents.
+# Paragraph properties a text paragraph must carry: single spacing, a reset
+# first-line indent, and left and right indents of zero or the twips of
+# row_indents (X2, X4).
 expect_reset_ppr <- function(p, info = NULL) {
   sp <- xfirst(p, "./w:pPr/w:spacing")
   ind <- xfirst(p, "./w:pPr/w:ind")
@@ -315,8 +321,8 @@ expect_reset_ppr <- function(p, info = NULL) {
   testthat::expect_equal(xattr(sp, "w:after"), "0", info = info)
   testthat::expect_equal(xattr(sp, "w:line"), "240", info = info)
   testthat::expect_equal(xattr(sp, "w:lineRule"), "auto", info = info)
-  testthat::expect_equal(xattr(ind, "w:left"), "0", info = info)
-  testthat::expect_equal(xattr(ind, "w:right"), "0", info = info)
+  testthat::expect_match(xattr(ind, "w:left"), "^[0-9]+$", info = info)
+  testthat::expect_match(xattr(ind, "w:right"), "^[0-9]+$", info = info)
   testthat::expect_equal(xattr(ind, "w:firstLine"), "0", info = info)
 }
 
@@ -539,3 +545,102 @@ text_boxes <- function(doc) {
 text_in_figures <- function(doc) {
   xfind(doc, "//wps:wsp[wps:txbx][not(wps:cNvSpPr[@txBox='1'])]")
 }
+
+# -- Readers added for the text-fit rules (test-text-fit.R) -----------------------
+
+# A paragraph's indents as c(left =, right =) in twips; 0 for a side (or the
+# whole w:ind) that is not written.
+paragraph_ind <- function(p) {
+  ind <- xfirst(p, "./w:pPr/w:ind")
+  side <- function(a) {
+    v <- xnum(ind, a)
+    if (is.na(v)) 0 else v
+  }
+  c(left = side("w:left"), right = side("w:right"))
+}
+
+# The names of a paragraph's w:pPr children, in order.
+paragraph_ppr_names <- function(p) {
+  ppr <- xfirst(p, "./w:pPr")
+  if (is_missing_node(ppr)) return(character())
+  xml2::xml_name(xml2::xml_children(ppr))
+}
+
+# Every paragraph's indents of a document, one row each (left, right).
+doc_indents <- function(doc) {
+  do.call(rbind, purrr::map(as.list(xfind(doc, "//w:txbxContent/w:p")), paragraph_ind))
+}
+
+# The w:spacing w:val of a run (NA when it has none).
+run_char_spacing <- function(r) xnum(xfirst(r, "./w:rPr/w:spacing"), "w:val")
+
+# The names of a run's w:rPr children, in order.
+run_rpr_names <- function(r) {
+  rpr <- xfirst(r, "./w:rPr")
+  if (is_missing_node(rpr)) return(character())
+  xml2::xml_name(xml2::xml_children(rpr))
+}
+
+# A shape's custom geometry taken apart: `present`, the avLst guides `av` and
+# the gdLst guides `gd` (name -> fmla), whether an ahLst and a cxnLst element
+# exist and are empty, the a:rect attributes, the number of a:path elements,
+# and the path's operations as text ("moveTo l,vc", "arcTo wd2 hd2 cd2 cd4",
+# "close", ...).
+custgeom_parts <- function(node) {
+  cg <- xfirst(node, "./wps:spPr/a:custGeom")
+  if (is_missing_node(cg)) return(list(present = FALSE))
+  guides <- function(path) {
+    g <- xfind(cg, path)
+    if (length(g) == 0L) return(character())
+    stats::setNames(xattr(g, "fmla"), xattr(g, "name"))
+  }
+  pt <- function(n) {
+    p <- xfirst(n, "./a:pt")
+    paste(xattr(p, "x"), xattr(p, "y"), sep = ",")
+  }
+  path1 <- xfirst(cg, "./a:pathLst/a:path")
+  ops <- purrr::map_chr(as.list(xml2::xml_children(path1)), function(n) {
+    nm <- xml2::xml_name(n)
+    switch(nm,
+      moveTo = , lnTo = paste(nm, pt(n)),
+      arcTo = paste("arcTo", xattr(n, "wR"), xattr(n, "hR"), xattr(n, "stAng"), xattr(n, "swAng")),
+      nm)
+  })
+  empty_el <- function(tag) {
+    el <- xfirst(cg, paste0("./a:", tag))
+    !is_missing_node(el) && length(xml2::xml_children(el)) == 0L
+  }
+  rect <- xfirst(cg, "./a:rect")
+  list(present = TRUE, av = guides("./a:avLst/a:gd"), gd = guides("./a:gdLst/a:gd"),
+       ah_empty = empty_el("ahLst"), cxn_empty = empty_el("cxnLst"),
+       rect = if (is_missing_node(rect)) NULL else as.list(xml2::xml_attrs(rect))[c("l", "t", "r", "b")],
+       n_paths = length(custgeom_paths(node)),
+       path_attrs = names(xml2::xml_attrs(path1)), ops = ops,
+       child_order = xml2::xml_name(xml2::xml_children(cg)))
+}
+
+# -- Readers added for the line and paint rules (test-lines-paint.R) ---------------
+
+# The a:ln of a shape (xml_missing when it has none).
+ln_node <- function(node) xfirst(node, "./wps:spPr/a:ln")
+
+# A line's custom dash: one row per a:ds, columns d and sp (100000ths of the
+# written width); zero rows when there is no a:custDash.
+ln_custdash <- function(ln) {
+  ds <- xfind(ln, "./a:custDash/a:ds")
+  tibble::tibble(d = xnum(ds, "d"), sp = xnum(ds, "sp"))
+}
+
+# The cap attribute of an a:ln: "rnd", "sq", "flat", or NA when not written.
+ln_cap <- function(ln) xattr(ln, "cap")
+
+# The join element of an a:ln as list(kind = "miter" | "round" | "bevel" |
+# "none", lim = the miter's lim or NA).
+ln_join <- function(ln) {
+  j <- xfirst(ln, "./a:miter | ./a:round | ./a:bevel")
+  if (is_missing_node(j)) return(list(kind = "none", lim = NA_real_))
+  list(kind = xml2::xml_name(j), lim = xnum(j, "lim"))
+}
+
+# The names of an a:ln's element children, in order.
+ln_child_names <- function(ln) xml2::xml_name(xml2::xml_children(ln))

@@ -87,7 +87,7 @@ test_that("an empty or zero-size diagram still yields a valid w:p", {
   doc <- dml_doc(res$xml)
   expect_equal(xml2::xml_name(xml2::xml_root(doc), ns = dml_ns), "w:p")
   expect_equal(xattr(doc_pr(doc), "id"), "5")
-  expect_equal(res$next_id, 6L)
+  expect_equal(res$next_id, 7L)  # the invisible frame takes id 6
 
   res0 <- build_diagram_xml(generic_render(list(), viewBox = c(0, 0, 0, 0)))
   doc0 <- dml_doc(res0$xml)
@@ -346,19 +346,17 @@ test_that("min_stroke_pt floors thin lines", {
   expect_equal(shape_ln(the_wsp(wide))$w, 0.75 * 12700)
 })
 
-test_that("the dash preset follows the ratio of the first dash to the stroke width", {
-  dash_of <- function(dash, w = 1) {
-    shape_ln(the_wsp(one_shape_doc(prim_line(10, 50, 150, 50, dash = dash, stroke_w = w))))$dash
+test_that("a dash is written as a custom dash in Mermaid's own lengths, never as a preset", {
+  # The width is 1 px = 0.75 pt, so a dash of n px is n in 100000ths of it.
+  ln_of <- function(dash, w = 1) {
+    ln_node(the_wsp(one_shape_doc(prim_line(10, 50, 150, 50, dash = dash, stroke_w = w))))
   }
-  expect_equal(dash_of(1), "sysDot")
-  expect_equal(dash_of(1.5), "sysDot")
-  expect_equal(dash_of(c(2, 2)), "sysDash")
-  expect_equal(dash_of(3.5), "sysDash")
-  expect_equal(dash_of(c(5, 5)), "dash")
-  expect_equal(dash_of(6), "dash")
-  expect_equal(dash_of(c(9, 5)), "lgDash")
-  expect_equal(dash_of(c(6, 3), w = 2), "sysDash")   # ratio 3
-  expect_true(is.na(dash_of(NULL)))
+  expect_equal(ln_custdash(ln_of(1))$d, 100000)
+  expect_equal(ln_custdash(ln_of(c(2, 2)))$d, 200000)
+  expect_equal(ln_custdash(ln_of(c(9, 5)))$sp, 500000)
+  expect_equal(ln_custdash(ln_of(c(6, 3), w = 2))$d, 300000)   # 6 px on a 2 px line
+  expect_length(xfind(ln_of(c(5, 5)), "./a:prstDash"), 0L)
+  expect_equal(nrow(ln_custdash(ln_of(NULL))), 0L)
 })
 
 test_that("line ends: headEnd for the start, tailEnd for the end, w and len med", {
@@ -373,7 +371,7 @@ test_that("line ends: headEnd for the start, tailEnd for the end, w and len med"
   s <- the_wsp(one_shape_doc(prim_line(10, 50, 150, 50, marker_end = "class-dependencyEnd")))
   ln <- shape_ln(s)
   expect_equal(ln$head, "none")
-  expect_equal(ln$tail, "arrow")
+  expect_equal(ln$tail, "stealth")
 })
 
 test_that("a line is preset line, flipped so that its start stays its start", {

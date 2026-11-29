@@ -368,11 +368,11 @@ test_that("flowchart-paint XML: one edge shape per drawn link, styled from the p
     expect_true(shape_is_custom(e) || identical(shape_prst(e), "line"), info = nm)
     expect_false(is_missing_node(xfirst(e, "./wps:cNvCnPr")), info = nm)
   }
-  dash <- function(name) shape_ln(shape_named(doc, name))$dash
-  expect_equal(dash("mermaid:edge:B-D"), "sysDash")       # dotted: dash 2 at width 1
-  expect_true(is.na(dash("mermaid:edge:A-B")))
-  expect_true(is.na(dash("mermaid:edge:B-C")))
-  expect_true(is.na(dash("mermaid:edge:E-C")))
+  dash <- function(name) ln_custdash(ln_node(shape_named(doc, name)))
+  expect_equal(dash("mermaid:edge:B-D")$d, 200000)        # dotted: dash 2 at width 1
+  expect_equal(nrow(dash("mermaid:edge:A-B")), 0L)
+  expect_equal(nrow(dash("mermaid:edge:B-C")), 0L)
+  expect_equal(nrow(dash("mermaid:edge:E-C")), 0L)
   expect_near(shape_ln(shape_named(doc, "mermaid:edge:E-C"))$w, 3.5 * 9525, tol = 1)
 })
 
@@ -381,8 +381,9 @@ test_that("flowchart-paint XML: the edge label is a filled shape with its text i
   expect_true(is_wsp_node(el))
   f <- shape_fill(el)
   expect_equal(f$color, "E8E8E8")
-  # three stacked backgrounds at 0.5, 0.8, 0.8: 1 - 0.5 * 0.2 * 0.2 = 0.98
-  expect_near(f$alpha, 98000, tol = 100)
+  # two stacked backgrounds that paint, at 0.5 and 0.8 (the span around the
+  # label paints none, L7): 1 - 0.5 * 0.2 = 0.9
+  expect_near(f$alpha, 90000, tol = 100)
   expect_equal(shape_paragraph_texts(el), "yes")
 })
 
@@ -469,19 +470,14 @@ test_that("flowchart-full: registered shapes get their Word presets", {
     n5 = "can", n6 = "ellipse", n8 = "diamond", n9 = "hexagon",
     n10 = "parallelogram", n11 = "parallelogram", n12 = "trapezoid",
     v2 = "flowChartDocument", v4 = "can", v6 = "parallelogram",
-    v9 = "flowChartManualInput", v10 = "flowChartMultidocument"
+    v9 = "flowChartManualInput"
   )
   # The labels of the circle n6 and the diamond n8 are wider than Word's text
-  # rectangle of their figure, and stacked documents have none (W2): those
-  # nodes are a group of their shape and the label's own text box.
-  free <- c("n6", "n8", "v10")
+  # rectangle of their figure but fit its box (X1): each is one freeform
+  # shape holding its label.
   for (id in names(expected)) {
     it <- item_named(items, node_name(id))
-    if (id %in% free) {
-      expect_equal(it$kind, "group", info = id)
-      expect_equal(nrow(texts_of(children_of(items, node_name(id)))), 1L, info = id)
-      it <- shapes_of(children_of(items, node_name(id)))
-    }
+    expect_equal(it$freeform, id %in% c("n6", "n8"), info = id)
     expect_equal(it$kind, "shape", info = id)
     expect_equal(it$prst, expected[[id]], info = id)
   }
@@ -489,18 +485,25 @@ test_that("flowchart-full: registered shapes get their Word presets", {
 
 test_that("flowchart-full: registered nodes drawn with several paths are one shape with their text", {
   items <- fixture_scene("flowchart-full")$items
-  # stadium n3 (two paths), document v2 (two), stacked documents v10 (four)
+  # stadium n3 (two paths), document v2 (two)
   for (id in c("n3", "v2")) {
     it <- one_item(items, node_name(id))
     expect_equal(it$kind, "shape", info = id)
     expect_equal(nrow(children_of(items, node_name(id))), 0L, info = id)
   }
   expect_identical(item_named(items, node_name("n3"))$label, "Stadium")
-  # Stacked documents have no text rectangle Word centres (W2): one shape,
-  # and the label a text box of its own beside it in the node's group.
+})
+
+test_that("flowchart-full: stacked documents are drawn from their outline (S7)", {
+  items <- fixture_scene("flowchart-full")$items
+  # Word's preset puts the back sheets too far out for the label (S7): the
+  # node is a group of the back sheets and the front sheet, which holds the
+  # label; both are custom geometry.
   kids <- children_of(items, node_name("v10"))
-  expect_equal(nrow(shapes_of(kids)), 1L)
-  expect_identical(texts_of(kids)$label, "Docs")
+  expect_equal(nrow(shapes_of(kids)), 2L)
+  expect_true(all(is.na(kids$prst)))
+  expect_equal(nrow(texts_of(kids)), 0L)
+  expect_identical(sum(kids$label == "Docs"), 1L)
 })
 
 test_that("flowchart-full: shapes with no true Word preset are drawn from their outlines", {
@@ -669,12 +672,16 @@ test_that("circle, stadium and rounded nodes hold their own text (no overlay or 
   expect_identical(item_named(items, node_name("A"))$label, "Start here")
   expect_identical(item_named(items, node_name("D"))$label, "Rounded")
   # The circle's label is wider than Word's text rectangle of a circle
-  # (0.707 of its width, W2): an ellipse and a text box in the node's group.
-  kids <- children_of(items, node_name("C"))
-  expect_equal(shapes_of(kids)$prst, "ellipse")
-  expect_identical(texts_of(kids)$label, "Circle")
+  # (0.707 of its width, W2) but fits its box: one freeform ellipse holding it
+  # (X1), with no text box beside it.
+  circle <- one_item(items, node_name("C"))
+  expect_equal(circle$kind, "shape")
+  expect_equal(circle$prst, "ellipse")
+  expect_true(circle$freeform)
+  expect_identical(circle$label, "Circle")
+  expect_equal(nrow(children_of(items, node_name("C"))), 0L)
   expect_equal(nrow(named_with(items, "mermaid:label")), 0L)
-  expect_equal(sum(items$kind == "text"), 1L)
+  expect_equal(sum(items$kind == "text"), 0L)
 
   doc <- fixture_doc("base-segoe-stadium-bold-invisible")
   for (id in c("A", "D")) {

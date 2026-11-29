@@ -7,6 +7,10 @@
 # The box every hand-built gradient below is drawn in.
 gbox <- c(20, 10, 100, 50)
 
+# A two-stop linear gradient is written with a middle stop (L3 of
+# contract-lines.md); the tests of this file are about the outer stops.
+ends_of <- function(stops) if (nrow(stops) == 3L) stops[c(1L, 3L), ] else stops
+
 # Two stops, red to blue, opaque unless given.
 red_blue <- function(a1 = 1, a2 = 1) {
   list(grad_stop(0, "#FF0000", a1), grad_stop(1, "#0000FF", a2))
@@ -73,8 +77,8 @@ test_that("a horizontal gradient spanning the box is a:gradFill with stops at 0 
   expect_true(is_missing_node(xfirst(sp, "./a:solidFill")))
   g <- grad_of(sp)
   expect_false(is.null(g))
-  expect_equal(g$stops$color, c("FF0000", "0000FF"))
-  expect_near(g$stops$pos, lin_pos(gbox, p1, p2, c(0, 1)), tol = 1)
+  expect_equal(ends_of(g$stops)$color, c("FF0000", "0000FF"))
+  expect_near(ends_of(g$stops)$pos, lin_pos(gbox, p1, p2, c(0, 1)), tol = 1)
   expect_near(g$ang, lin_ang(p1, p2), tol = 1)
   expect_equal(g$scaled, "0")
   expect_true(is.na(g$path))
@@ -97,7 +101,7 @@ test_that("the angle follows the direction p1 -> p2: right, down, left, up and d
     p2 <- cases[[nm]][[2]]
     g <- fill_grad_xml(grad_rect(linear_grad(p1, p2, red_blue())))
     expect_near(g$ang, lin_ang(p1, p2), tol = 1, info = nm)
-    expect_near(g$stops$pos, lin_pos(gbox, p1, p2, c(0, 1)), tol = 1, info = nm)
+    expect_near(ends_of(g$stops)$pos, lin_pos(gbox, p1, p2, c(0, 1)), tol = 1, info = nm)
   }
   # The cardinal directions, spelled out: 0, 90, 180 and 270 degrees.
   expect_equal(lin_ang(c(0, 0), c(1, 0)), 0)
@@ -133,14 +137,14 @@ test_that("a diagonal gradient on a box that is not square uses the box's extent
   p2 <- c(70, 60)
   g <- fill_grad_xml(grad_rect(linear_grad(p1, p2, red_blue())))
   expect_near(g$ang, 45 * 60000, tol = 1)
-  expect_near(g$stops$pos, lin_pos(gbox, p1, p2, c(0, 1)), tol = 1)
+  expect_near(ends_of(g$stops)$pos, lin_pos(gbox, p1, p2, c(0, 1)), tol = 1)
 })
 
 test_that("stop alphas are blended over white, with no a:alpha (Word draws stops opaque)", {
   g <- fill_grad_xml(grad_rect(linear_grad(c(20, 0), c(120, 0), red_blue(a1 = 0.25, a2 = 1))))
   # 255 * 0.25 + 255 * 0.75 = 255; 0 * 0.25 + 255 * 0.75 = 191
-  expect_equal(g$stops$color, c("FFBFBF", "0000FF"))
-  expect_true(all(is.na(g$stops$alpha)))
+  expect_equal(ends_of(g$stops)$color, c("FFBFBF", "0000FF"))
+  expect_true(all(is.na(ends_of(g$stops)$alpha)))
 })
 
 test_that("a gradient whose stops are all one colour is a solid fill", {
@@ -160,7 +164,7 @@ test_that("scaling the drawing to the page does not change the angle or the stop
   for (ms in c(1, Inf)) {
     g <- grad_of(shape_sppr(the_wsp(dml_doc(build_diagram_xml(r, max_scale = ms)$xml))))
     expect_near(g$ang, lin_ang(p1, p2), tol = 1, info = format(ms))
-    expect_near(g$stops$pos, lin_pos(gbox, p1, p2, c(0, 1)), tol = 1, info = format(ms))
+    expect_near(ends_of(g$stops)$pos, lin_pos(gbox, p1, p2, c(0, 1)), tol = 1, info = format(ms))
   }
 })
 
@@ -178,10 +182,10 @@ test_that("a gradient stroke is the line's a:gradFill", {
   g <- grad_of(ln)
   expect_false(is.null(g))
   # stops of alpha 0.5 are written as their colours over white (W7)
-  expect_equal(g$stops$color, c("FF8080", "8080FF"))
-  expect_true(all(is.na(g$stops$alpha)))
+  expect_equal(ends_of(g$stops)$color, c("FF8080", "8080FF"))
+  expect_true(all(is.na(ends_of(g$stops)$alpha)))
   expect_near(g$ang, lin_ang(p1, p2), tol = 1)
-  expect_near(g$stops$pos, lin_pos(c(20, 10, 100, 50), p1, p2, c(0, 1)), tol = 1)
+  expect_near(ends_of(g$stops)$pos, lin_pos(c(20, 10, 100, 50), p1, p2, c(0, 1)), tol = 1)
   expect_null(grad_of(shape_sppr(node)))
   expect_equal(xnum(ln, "w"), 3 * 9525)
   expect_length(schema_order_problems(doc), 0L)
@@ -221,8 +225,8 @@ test_that("a gradient stroke on a flipped line still starts at the stroke's star
     g <- grad_of(xfirst(the_wsp(generic_doc(list(prim))), "./wps:spPr/a:ln"))
     expect_false(is.null(g), info = nm)
     expect_near(g$ang, flipped_ang(p1, p2, it$flip_h, it$flip_v), tol = 1, info = nm)
-    expect_near(g$stops$pos, lin_pos(c(20, 10, 100, 50), p1, p2, c(0, 1)), tol = 1, info = nm)
-    expect_equal(g$stops$color, c("FF0000", "0000FF"), info = nm)
+    expect_near(ends_of(g$stops)$pos, lin_pos(c(20, 10, 100, 50), p1, p2, c(0, 1)), tol = 1, info = nm)
+    expect_equal(ends_of(g$stops)$color, c("FF0000", "0000FF"), info = nm)
   }
   # The cases really are flipped both ways.
   expect_true(seen$h)
@@ -244,7 +248,7 @@ test_that("a gradient fill on a horizontally flipped node is mirrored the same w
   expect_false(is.null(g))
   expect_near(g$ang, flipped_ang(p1, p2, node$flip_h, node$flip_v), tol = 1)
   expect_near(g$ang, 180 * 60000, tol = 1)
-  expect_near(g$stops$pos, lin_pos(c(20, 20, 100, 50), p1, p2, c(0, 1)), tol = 1)
+  expect_near(ends_of(g$stops)$pos, lin_pos(c(20, 20, 100, 50), p1, p2, c(0, 1)), tol = 1)
 })
 
 # -- Radial gradients ------------------------------------------------------------
@@ -257,7 +261,7 @@ test_that("a radial gradient is a:path circle with its centre as a:fillToRect", 
     expect_false(is.null(g), info = paste(centre, collapse = ", "))
     expect_equal(g$path, "circle", info = paste(centre, collapse = ", "))
     expect_true(is.na(g$ang), info = paste(centre, collapse = ", "))
-    expect_equal(g$stops$color, c("FF0000", "0000FF"), info = paste(centre, collapse = ", "))
+    expect_equal(ends_of(g$stops)$color, c("FF0000", "0000FF"), info = paste(centre, collapse = ", "))
     expected <- c(l = (centre[1] - gbox[1]) / gbox[3], t = (centre[2] - gbox[2]) / gbox[4],
                   r = (gbox[1] + gbox[3] - centre[1]) / gbox[3],
                   b = (gbox[2] + gbox[4] - centre[2]) / gbox[4]) * 100000
@@ -311,8 +315,8 @@ test_that("a flowchart node filled with a gradient keeps it on its one shape", {
   expect_false(is.null(node$fill_grad[[1]]))
   doc <- dml_doc(build_diagram_xml(r)$xml)
   gx <- grad_of(shape_sppr(shape_named(doc, "mermaid:node:X")))
-  expect_equal(gx$stops$color, c("FF0000", "0000FF"))
-  expect_near(gx$stops$pos, lin_pos(c(20, 20, 100, 50), c(20, 0), c(120, 0), c(0, 1)), tol = 1)
+  expect_equal(ends_of(gx$stops)$color, c("FF0000", "0000FF"))
+  expect_near(ends_of(gx$stops)$pos, lin_pos(c(20, 20, 100, 50), c(20, 0), c(120, 0), c(0, 1)), tol = 1)
 })
 
 # -- sankey-beta: link bands stroked with gradients ------------------------------
@@ -343,13 +347,13 @@ test_that("sankey-beta XML: each band's a:ln is a horizontal gradient of its two
   lns <- xfind(doc, "//wps:wsp/wps:spPr/a:ln[a:gradFill]")
   expect_length(lns, 4L)
   got <- purrr::map(as.list(lns), grad_of)
-  expect_setequal(purrr::map_chr(got, function(g) paste(g$stops$color, collapse = ">")),
+  expect_setequal(purrr::map_chr(got, function(g) paste(ends_of(g$stops)$color, collapse = ">")),
                   expected)
   for (g in got) {
     # The vector runs left to right across each band's whole width.
-    expect_near(g$ang, 0, tol = 1, info = paste(g$stops$color, collapse = ">"))
-    expect_near(g$stops$pos, c(0, 100000), tol = 100, info = paste(g$stops$color, collapse = ">"))
-    expect_true(all(is.na(g$stops$alpha)), info = paste(g$stops$color, collapse = ">"))
+    expect_near(g$ang, 0, tol = 1, info = paste(ends_of(g$stops)$color, collapse = ">"))
+    expect_near(ends_of(g$stops)$pos, c(0, 100000), tol = 100, info = paste(ends_of(g$stops)$color, collapse = ">"))
+    expect_true(all(is.na(ends_of(g$stops)$alpha)), info = paste(ends_of(g$stops)$color, collapse = ">"))
   }
   expect_length(xfind(doc, "//wps:wsp/wps:spPr/a:gradFill"), 0L)
   expect_length(schema_order_problems(doc), 0L)

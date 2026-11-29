@@ -18,6 +18,8 @@
 //   bundle once (mermaid.min.js when present), and the zenuml plugin only for
 //   a diagram whose text starts with "zenuml" (after front matter, directives
 //   and comments).
+//   Layouts: ELK (from mermaid-cli) and, when @mermaid-js/layout-tidy-tree is
+//   installed, tidy-tree (imported into the page for a diagram that names it).
 //   Icon packs: every node_modules/@iconify-json/<name> package is registered
 //   with Mermaid before rendering, loaded only when a diagram uses it:
 //   fa6-solid as "fa" and "fas", fa6-regular as "far", fa6-brands as "fab",
@@ -72,8 +74,13 @@
 //               geom: rect {x, y, w, h, rx, ry} | ellipse {cx, cy, rx, ry} |
 //                     line {x1, y1, x2, y2} | poly {points, closed} | path {d},
 //               fill "#RRGGBB" | null, fill_a, fill_approx (paint server),
-//               fill_grad?, stroke, stroke_a, stroke_approx (paint server),
-//               stroke_grad?, stroke_w (root units), dash [..] | null,
+//               fill_grad?, fill_rule ("nonzero" | "evenodd", the computed
+//               fill-rule; only on a prim with a fill), stroke, stroke_a, stroke_approx (paint server),
+//               stroke_grad?, stroke_w (root units), dash [..] | null (dash,
+//               gap, dash, gap, ... in root units), cap ("butt" | "round" |
+//               "square", the computed stroke-linecap), join ("miter" |
+//               "round" | "bevel"; miter-clip and arcs count as "miter") and
+//               miter_limit (the computed stroke-miterlimit; 4 by default),
 //               marker_start, marker_end (marker ids) | null, inline?.
 //               fill_a / stroke_a include fill-/stroke-opacity and the opacity
 //               of the element and its ancestors.
@@ -96,11 +103,24 @@
 //               of the v, clamped; alphas and text colours are untouched.
 //               HTML boxes with a background inside a foreignObject are rect
 //               prims with html: true and identity m, placed just before that
-//               foreignObject's other prims.
+//               foreignObject's other prims. A block-level element gives one
+//               box; an inline element (display: inline) paints only on its
+//               own line fragments, so it gives one box per client rect with
+//               a size, and none when it holds only a block.
 //   text        html (foreignObject or SVG <text>), anchor ("start" |
 //               "middle" | "end"), rot (degrees, clockwise), bbox, rows
 //               [{ bbox, runs: [{ t, bold, italic, underline, color, alpha,
-//               size, family, font }] }]. alpha is the colour's alpha times
+//               size, family, font, spacing? }], spacing? }]. A run's spacing
+//               is on a run of one space that stands for a gap the browser
+//               left between two words, wider than the font's space by more
+//               than 1 px (an icon between words): the px the gap exceeds
+//               the space by; the words either side are runs of their own.
+//               A row's spacing is px per gap
+//               between the row's characters, negative when squeezed, for an
+//               SVG text whose textLength makes the browser change the gaps
+//               (lengthAdjust "spacing", the default): (drawn length -
+//               natural length) / (characters - 1). Rows without textLength
+//               report nothing. alpha is the colour's alpha times
 //               fill-opacity (SVG text) and the opacity of the element and its
 //               ancestors. underline counts text-decoration on any ancestor up
 //               to the root svg. For rotated text every box is the unrotated
@@ -206,6 +226,21 @@ const iconPacksIn = (nm) => {
     .filter((p) => fs.existsSync(p.file));
 };
 
+// An ES module and the relative modules it imports, read from disk:
+// { entry, modules: { <file>: { text, deps: { <specifier>: <file> } } } }.
+// The page is a file:// page, which may not import another file, so the page
+// turns each module into a blob (see pageMain).
+const moduleGraph = (entry) => {
+  const IMPORT = /(?:from\s*|import\()\s*"(\.[^"]+)"/g;
+  const add = (modules, file) => {
+    if (modules[file]) return modules;
+    const text = fs.readFileSync(file, 'utf8');
+    const deps = Object.fromEntries([...text.matchAll(IMPORT)].map((m) => [m[1], path.resolve(path.dirname(file), m[1])]));
+    return Object.values(deps).reduce(add, { ...modules, [file]: { text, deps } });
+  };
+  return { entry, modules: add({}, entry) };
+};
+
 const resolveDeps = (dir) => {
   const nm = path.join(dir, 'node_modules');
   const files = {
@@ -225,7 +260,9 @@ const resolveDeps = (dir) => {
     } catch (e) { throw fail(`cannot load puppeteer from ${nm}: ${e.message}`, 1); }
   })();
   const mermaidVersion = JSON.parse(fs.readFileSync(files.mermaidPkg, 'utf8')).version;
-  return { puppeteer, mermaidVersion, files, iconPacks: iconPacksIn(nm) };
+  // @mermaid-js/layout-tidy-tree: an ES module, imported into the page when a diagram asks for it.
+  const tidyFile = path.join(nm, '@mermaid-js', 'layout-tidy-tree', 'dist', 'mermaid-layout-tidy-tree.core.mjs');
+  return { puppeteer, mermaidVersion, files, iconPacks: iconPacksIn(nm), tidy: fs.existsSync(tidyFile) ? moduleGraph(tidyFile) : null };
 };
 
 // A pack's icons, read once per run, only when some diagram asks for it.
@@ -295,7 +332,9 @@ const renderOnPage = async (page, deps, code, opts) => {
   await page.addScriptTag({ path: deps.files.mermaid });
   if (zen) await page.addScriptTag({ path: deps.files.zenuml });
   const packs = deps.iconPacks.flatMap((p) => p.prefixes.map((prefix) => [prefix, p.name]));
-  const res = await page.evaluate(pageMain, { code, config: opts.config, svgId: SVG_ID, zen, packs, wantSvg: opts.svg });
+  // The tidy-tree layout is loaded only for a diagram that names it (front matter or --config).
+  const tidy = deps.tidy !== null && (/tidy-tree/.test(code) || /tidy-tree/.test(JSON.stringify(opts.config))) ? deps.tidy : null;
+  const res = await page.evaluate(pageMain, { code, config: opts.config, svgId: SVG_ID, zen, packs, tidy, wantSvg: opts.svg });
   if (!res.ok) return res;
   const { ok, type, db, ...rest } = res;
   return { ok, bridge: BRIDGE_VERSION, mermaid: deps.mermaidVersion, type, ...rest, db };
@@ -346,7 +385,7 @@ const main = async (argv, env) => {
 // is defined within it. It knows SVG, CSS and HTML, not diagram types; units
 // come from matching Mermaid's db against element ids.
 
-async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
+async function pageMain({ code, config, svgId, zen, packs, tidy, wantSvg }) {
   const errMessage = (e) => (e && (e.message || e.str)) || String(e);
 
   // -- numbers and matrices (m = [a, b, c, d, e, f]) --
@@ -528,6 +567,10 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
       ? null : v.map((x) => r3(x * scale));
   };
 
+  const capOf = (s) => (s === 'round' || s === 'square' ? s : 'butt');
+  const joinOf = (s) => (s === 'round' || s === 'bevel' ? s : 'miter');
+  const limitOf = (s) => { const v = parseFloat(s); return Number.isFinite(v) && v >= 1 ? r3(v) : 4; };
+
   // -- fonts --
   const GENERIC = {
     'sans-serif': 'Arial', serif: 'Times New Roman', monospace: 'Courier New', cursive: 'Comic Sans MS',
@@ -652,19 +695,28 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
       ...head(kind, tag, el, ctx, boxThrough(m, bb)),
       m: roundM(m), geom,
       fill: fill.colour, fill_a: fill.a, fill_approx: fill.approx, ...gradField('fill_grad', fill),
+      ...(fill.colour ? { fill_rule: cs.fillRule === 'evenodd' ? 'evenodd' : 'nonzero' } : {}),
       stroke: stroke.colour, stroke_a: stroke.a, stroke_approx: stroke.approx, ...gradField('stroke_grad', stroke),
       stroke_w: stroke.colour ? r3(width * scale) : 0,
       dash: stroke.colour ? parseDash(cs.strokeDasharray, scale) : null,
+      cap: stroke.colour ? capOf(cs.strokeLinecap) : 'butt',
+      join: stroke.colour ? joinOf(cs.strokeLinejoin) : 'miter',
+      miter_limit: stroke.colour ? limitOf(cs.strokeMiterlimit) : 4,
       marker_start: marker(cs.markerStart), marker_end: marker(cs.markerEnd),
       ...(ctx.inline ? { inline: true } : {}),
     }];
   };
 
   // -- text --
-  const textNodesIn = (el, skipTags) => [...el.childNodes].flatMap((n) => {
+  // With `whole` set, a <math> element is one item (a formula), not its text nodes.
+  const isMath = (n) => n.nodeType === Node.ELEMENT_NODE && n.localName === 'math';
+  const textNodesIn = (el, skipTags, whole = false) => [...el.childNodes].flatMap((n) => {
     if (n.nodeType === Node.TEXT_NODE) return [n];
-    return n.nodeType === Node.ELEMENT_NODE && !skipTags.has(n.tagName.toLowerCase()) ? textNodesIn(n, skipTags) : [];
+    if (whole && isMath(n)) return [n];
+    return n.nodeType === Node.ELEMENT_NODE && !skipTags.has(n.tagName.toLowerCase()) ? textNodesIn(n, skipTags, whole) : [];
   });
+  // The text of an item of textNodesIn: a text node's data, a formula's text.
+  const itemText = (n) => (n.nodeType === Node.TEXT_NODE ? n.data : n.textContent);
   const SVG_TEXT_SKIP = new Set(['title', 'desc']);
   const HTML_TEXT_SKIP = new Set(['svg']); // an icon in a label is not text
   // text-decoration does not inherit and is not carried into a foreignObject,
@@ -693,11 +745,24 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
   const sameStyle = (a, b) => ['bold', 'italic', 'underline', 'color', 'alpha', 'size', 'family', 'font'].every((k) => a[k] === b[k]);
   const PRESERVE = /^(pre|pre-wrap|break-spaces)$/;
 
-  // Words of a text container: { t, style, box (in the container's local frame), space, ltr }.
+  // The advance (local px) of a space in the font a computed style names,
+  // measured once per font.
+  const spaceAdvances = new Map();
+  const measureContext = document.createElement('canvas').getContext('2d');
+  const spaceAdvance = (cs) => {
+    const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    if (!spaceAdvances.has(font)) {
+      measureContext.font = font;
+      spaceAdvances.set(font, measureContext.measureText(' ').width);
+    }
+    return spaceAdvances.get(font);
+  };
+
+  // Words of a text container: { t, style, box (in the container's local frame), space, ltr, advance (of a space) }.
   const wordsOf = (el, tc, toLocal) => {
-    const nodes = textNodesIn(el, tc.html ? HTML_TEXT_SKIP : SVG_TEXT_SKIP);
-    const offsets = nodes.reduce((acc, n) => [...acc, acc[acc.length - 1] + n.data.length], [0]);
-    const full = nodes.map((n) => n.data).join('');
+    const nodes = textNodesIn(el, tc.html ? HTML_TEXT_SKIP : SVG_TEXT_SKIP, tc.html);
+    const offsets = nodes.reduce((acc, n) => [...acc, acc[acc.length - 1] + itemText(n).length], [0]);
+    const full = nodes.map(itemText).join('');
     const localBox = (rects) => unionBoxes(rects.map((r) => boxThrough(toLocal, rectBox(r))));
     // The drawn rects of node.data[from, to).
     const rectsOf = (node, from, to) => {
@@ -707,13 +772,24 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
       return [...range.getClientRects()].filter((r) => r.width > 0 || r.height > 0);
     };
     return nodes.flatMap((node, k) => {
+      // A formula is one word: its text, its drawn box, the MathML itself.
+      if (isMath(node)) {
+        const cs = getComputedStyle(node);
+        const r = node.getBoundingClientRect();
+        if (cs.display === 'none' || cs.visibility !== 'visible' || !(r.width > 0 && r.height > 0)) return [];
+        return [{
+          t: node.textContent, style: styleOf(node, tc), box: localBox([r]), ltr: cs.direction === 'ltr', src: node,
+          space: offsets[k] > 0 && /\s/.test(full[offsets[k] - 1]), math: new XMLSerializer().serializeToString(node),
+        }];
+      }
       const parent = node.parentElement;
       const pcs = getComputedStyle(parent);
       if (pcs.display === 'none' || pcs.visibility !== 'visible') return [];
       const style = styleOf(parent, tc);
       const ltr = pcs.direction === 'ltr';
       // At g (an index into node.data) is the word's text; whitespace before it in the source?
-      const word = (t, box, g) => ({ t, style, box, ltr, space: offsets[k] + g > 0 && /\s/.test(full[offsets[k] + g - 1]) });
+      const advance = spaceAdvance(pcs);
+      const word = (t, box, g) => ({ t, style, box, ltr, src: parent, advance, space: offsets[k] + g > 0 && /\s/.test(full[offsets[k] + g - 1]) });
       if (!PRESERVE.test(pcs.whiteSpace)) {
         return [...node.data.matchAll(/\S+/g)].flatMap((mt) => {
           const rects = rectsOf(node, mt.index, mt.index + mt[0].length);
@@ -758,13 +834,49 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
     .map((r) => (r.words.every((w) => w.ltr) ? { ...r, words: [...r.words].sort((a, b) => a.box[0] - b.box[0]) } : r));
   // A space separates words with source whitespace between them, or a visible gap.
   const needsSpace = (prev, w) => w.space || w.box[0] - (prev.box[0] + prev.box[2]) > 0.25 * w.style.size;
-  const mergeRuns = (words) => words.reduce((runs, w, k) => {
+  // How far (root px) the gap between two neighbouring words exceeds a space
+  // by, when it exceeds it by more than 1 px (an icon sits in it); else 0.
+  const GAP_MIN = 1;
+  const extraGap = (prev, w, scale) => {
+    if (!prev || prev.math !== undefined || w.math !== undefined || !prev.ltr || !w.ltr) return 0;
+    const extra = w.box[0] - (prev.box[0] + prev.box[2]) - Math.max(prev.advance, w.advance);
+    return extra > GAP_MIN ? r3(extra * scale) : 0;
+  };
+  const mergeRuns = (words, scale) => words.reduce((runs, w, k) => {
     const last = runs[runs.length - 1];
-    const sep = k > 0 && needsSpace(words[k - 1], w) ? ' ' : '';
+    const gap = k > 0 ? extraGap(words[k - 1], w, scale) : 0;
+    const sep = k > 0 && !gap && needsSpace(words[k - 1], w) ? ' ' : '';
+    // A wide gap is a run of one space of its own, between runs of their own.
+    if (gap) return [...runs, { t: ' ', ...words[k - 1].style, spacing: gap }, { t: w.t, ...w.style, ...(w.math !== undefined ? { math: w.math } : {}) }];
+    // A formula is a run of its own; the space after one goes with the next text.
+    if (w.math !== undefined) {
+      const before = last && sep && last.math === undefined ? [...runs.slice(0, -1), { ...last, t: last.t + sep }] : runs;
+      return [...before, { t: w.t, ...w.style, math: w.math }];
+    }
+    if (last && last.math !== undefined) return [...runs, { t: sep + w.t, ...w.style }];
     if (last && sameStyle(last, w.style)) return [...runs.slice(0, -1), { ...last, t: last.t + sep + w.t }];
     const before = last && sep ? [...runs.slice(0, -1), { ...last, t: last.t + sep }] : runs;
     return [...before, { t: w.t, ...w.style }];
   }, []);
+  // SVG textLength with spacing adjustment (the default) makes the browser
+  // change every gap between characters so that the text is exactly that
+  // long (Mermaid's C4 stereotypes). The change per gap, px: (drawn length -
+  // natural length) / (characters - 1), the natural length measured with the
+  // attribute off. null when the row's text has no such attribute.
+  const squeezeOf = (words, tc) => {
+    const holderOf = (e) => (!e || !e.hasAttribute ? null
+      : e.hasAttribute('textLength') ? e : e === tc.stop ? null : holderOf(e.parentElement));
+    const holder = tc.html || words.length === 0 ? null : holderOf(words[0].src);
+    if (!holder || holder.getAttribute('lengthAdjust') === 'spacingAndGlyphs') return null;
+    const chars = holder.getNumberOfChars();
+    if (!(chars > 1)) return null;
+    const drawn = holder.textLength.baseVal.value;
+    const attr = holder.getAttribute('textLength');
+    holder.removeAttribute('textLength');
+    const natural = holder.getComputedTextLength();
+    holder.setAttribute('textLength', attr);
+    return r4(((drawn - natural) / (chars - 1)) * tc.scale);
+  };
   const ALIGN = { left: 'start', start: 'start', center: 'middle', right: 'end', end: 'end', justify: 'start', '-webkit-center': 'middle' };
   const blockOf = (el, stop) =>
     (el === stop || !el.parentElement || !/^inline/.test(getComputedStyle(el).display) ? el : blockOf(el.parentElement, stop));
@@ -791,7 +903,10 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
       html,
       anchor: html ? htmlAnchor(el) : (['start', 'middle', 'end'].includes(anchor) ? anchor : 'start'),
       rot,
-      rows: local.map((r) => ({ bbox: roundBox(placeBox(frame, r.box)), runs: mergeRuns(r.words) })),
+      rows: local.map((r) => {
+        const spacing = squeezeOf(r.words, tc);
+        return { bbox: roundBox(placeBox(frame, r.box)), runs: mergeRuns(r.words, tc.scale), ...(spacing === null ? {} : { spacing }) };
+      }),
     }];
   };
 
@@ -802,21 +917,32 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
     const op = ctx.op * htmlOpacity(el, fo);
     const fill = paintOf(cs.backgroundColor, op, ctx.br);
     if (fill.colour === null) return [];
-    const r = el.getBoundingClientRect();
-    if (!(r.width > 0 && r.height > 0)) return [];
-    const box = boxThrough(ctx.rootInv, rectBox(r));
+    // An inline element paints only on its own line fragments: one box per
+    // client rect with a size, leaving out the rect of a block it holds (the
+    // browser lists that block among its client rects, but the span does not
+    // paint it); none for a span holding only a block.
+    const near = (a, b) => ['x', 'y', 'width', 'height'].every((k) => Math.abs(a[k] - b[k]) < 0.5);
+    const blockKids = [...el.children].filter((k) => !/^(inline|contents|none)/.test(getComputedStyle(k).display))
+      .map((k) => k.getBoundingClientRect());
+    const rects = cs.display === 'inline'
+      ? [...el.getClientRects()].filter((r) => !blockKids.some((b) => near(r, b)))
+      : [el.getBoundingClientRect()];
     const bw = num(cs.borderTopWidth, 0);
     const border = bw > 0 && cs.borderTopStyle !== 'none' && cs.borderTopStyle !== 'hidden' ? paintOf(cs.borderTopColor, op, ctx.br) : NO_PAINT;
     const rad = r3(num(cs.borderTopLeftRadius, 0) * scale);
-    return [{
-      ...head('rect', el.tagName.toLowerCase(), el, ctx, box),
-      m: IDENTITY,
-      geom: { x: r3(box[0]), y: r3(box[1]), w: r3(box[2]), h: r3(box[3]), rx: rad, ry: rad },
-      fill: fill.colour, fill_a: fill.a, fill_approx: false,
-      stroke: border.colour, stroke_a: border.a, stroke_approx: false, stroke_w: border.colour ? r3(bw * scale) : 0,
-      dash: null, marker_start: null, marker_end: null,
-      html: true,
-    }];
+    return rects.filter((r) => r.width > 0 && r.height > 0).map((r) => {
+      const box = boxThrough(ctx.rootInv, rectBox(r));
+      return {
+        ...head('rect', el.tagName.toLowerCase(), el, ctx, box),
+        m: IDENTITY,
+        geom: { x: r3(box[0]), y: r3(box[1]), w: r3(box[2]), h: r3(box[3]), rx: rad, ry: rad },
+        fill: fill.colour, fill_a: fill.a, fill_approx: false,
+        stroke: border.colour, stroke_a: border.a, stroke_approx: false, stroke_w: border.colour ? r3(bw * scale) : 0,
+        cap: 'butt', join: 'miter', miter_limit: 4,
+        dash: null, marker_start: null, marker_end: null,
+        html: true,
+      };
+    });
   };
   // An image's own box, in the space its matrix starts from, as a rect's is.
   const boxGeom = (b) => ({ x: r3(b[0]), y: r3(b[1]), w: r3(b[2]), h: r3(b[3]) });
@@ -1035,6 +1161,14 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
   await Promise.all(Array.from(document.fonts, (font) => font.load()));
   if (zen) await mermaid.registerExternalDiagrams([zenuml]);
   mermaid.registerLayoutLoaders(elkLayouts);
+  if (tidy !== null) {
+    // Each module becomes a blob whose imports name the blobs of its own imports.
+    const blobs = {};
+    const blobOf = (file) => (blobs[file] ??= URL.createObjectURL(new Blob(
+      [tidy.modules[file].text.replace(/(from\s*|import\()\s*"(\.[^"]+)"/g, (m, pre, spec) => `${pre}"${blobOf(tidy.modules[file].deps[spec])}"`)],
+      { type: 'text/javascript' })));
+    mermaid.registerLayoutLoaders((await import(blobOf(tidy.entry))).default);
+  }
   if (packs.length > 0) mermaid.registerIconPacks(packs.map(([name, pack]) => ({ name, loader: () => globalThis.__m2dIconPack(pack) })));
   mermaid.initialize({ startOnLoad: false, ...config });
   globalThis.__m2dReseed();

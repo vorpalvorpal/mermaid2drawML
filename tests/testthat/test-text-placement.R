@@ -256,7 +256,7 @@ test_that("a stack in the corner of an ellipse's box, outside the ellipse, stays
 
 # -- Placement on each axis -----------------------------------------------------
 
-# The text body of a 200 x 100 rect (tolerances: 4 px across, 3 px down)
+# The text body of a 200 x 100 rect (tolerances: 2 px across, 3 px down)
 # holding one text at box c(x, y, w, h).
 placed <- function(x, y, w = 40, h = 20, anchor = "middle", shape = c(0, 0, 200, 100),
                    viewBox = c(0, 0, 400, 200)) {
@@ -278,14 +278,14 @@ test_that("a text centred on both axes: placement centre, center / center, zero 
   expect_equal(tx$insets, c(0, 0, 0, 0))
 })
 
-test_that("horizontal centring tolerance is 0.03 x the width, between 1 and 4 px", {
-  # 200 wide: 4 px
-  expect_equal(placed(80 + 3.9, 40)$align, "center")
-  expect_equal(placed(80 + 3.9, 40)$insets[c(1, 3)], c(0, 0))
-  off <- placed(80 + 4.1, 40)
+test_that("horizontal centring tolerance is 0.03 x the width, between 1 and 2 px (4 px but for a rect's whole width)", {
+  # 200 wide: 2 px (S9: a rect's text rectangle is its whole width)
+  expect_equal(placed(80 + 1.9, 40)$align, "center")
+  expect_equal(placed(80 + 1.9, 40)$insets[c(1, 3)], c(0, 0))
+  off <- placed(80 + 2.1, 40)
   expect_equal(off$placement, "inset")
-  # anchor middle, right of centre: l = 2 x 4.1, r = 0
-  expect_near(off$insets[c(1, 3)], c(8.2, 0), tol = 1e-9)
+  # anchor middle, right of centre: l = 2 x 2.1, r = 0
+  expect_near(off$insets[c(1, 3)], c(4.2, 0), tol = 1e-9)
   expect_equal(off$align, "center")
   # 20 wide: 0.6 -> 1 px
   expect_equal(placed(5 + 0.9, 40, w = 10, shape = c(0, 0, 20, 100))$align, "center")
