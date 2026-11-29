@@ -20,7 +20,9 @@ ones.
   cannot be converted is written as plain text, with a
   `mermaid2drawml_unsupported` warning (tag `"math"`). Word sets a formula
   wider and taller than the browser does, so a text box holding one is written
-  taller, and a text with a formula uses automatic line spacing.
+  taller, and a text with a formula uses automatic line spacing. A tight background, such
+  as an edge label or a note, that holds a formula keeps Mermaid's size, with
+  the formula in a text box over it.
 
 * `logos:` icons (such as `logos:aws-lambda`) are drawn in architecture
   diagrams, and `layout: tidy-tree` works for mindmaps.

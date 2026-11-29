@@ -170,6 +170,11 @@ apart than Mermaid's. Why: Word.
 **`word_font_family` does not apply to formulas.** They stay in Cambria Math.
 Why: Word sets equations in a maths font.
 
+**A formula in a tight shape is a separate text box.** An edge label's
+background or a note that holds a formula keeps Mermaid's size, and the
+formula is a text box grouped with it. Move the group, not the shape. Why:
+Word resizes a shape to the equation it holds.
+
 **KaTeX's legacy mode is not supported.** The package converts the MathML
 that Mermaid puts in a label. Mermaid's `forceLegacyMathML` option has KaTeX
 draw the formula as HTML instead, which is not converted to an equation.

@@ -212,7 +212,8 @@
 #                   wrap      lgl: TRUE for a merged text Word wraps at the
 #                             shape's text rectangle (the shape keeps its
 #                             size); FALSE for a free text and for a tight
-#                             one (merged into a full-width figure it is a
+#                             one without maths (a text with a formula is
+#                             never tight: it is free instead) (merged into a full-width figure it is a
 #                             little wider than: Word widens the box to it).
 #                             The emitter also writes a centred or right-
 #                             aligned free text wrapped, in a wider box about
@@ -1458,7 +1459,10 @@ place_text <- function(text, sbox, across = NULL, rect = NULL) {
 #'     (a roundRect: the insets are then written from it);
 #'   - tight (`wrap` FALSE: Word keeps the box as wide as the text) when the
 #'     rectangle is the whole box and its widest row, without the slack, is
-#'     at most tight_rel wider than the rectangle less the insets;
+#'     at most tight_rel wider than the rectangle less the insets, unless the
+#'     text holds a formula: Word resizes a shape to the equation it holds, so
+#'     a tight text with maths is not merged (it stays a text box over the
+#'     shape, like one that does not fit);
 #'   - wrapped in a `freeform` figure, for an ellipse, diamond, hexagon,
 #'     roundRect, parallelogram or trapezoid, when it does not fit the
 #'     rectangle but fits the whole box less the insets (measured from the
@@ -1487,7 +1491,8 @@ fit_text <- function(text, sbox, prst, adj, slack = .text_slack$measured) {
       fitted$wrap <- TRUE
       return(held(fitted, FALSE))
     }
-    if (full && max(row_widths(text)) <= .tolerance$tight_rel * available) {
+    if (full && !any(row_has_math(text)) &&
+        max(row_widths(text)) <= .tolerance$tight_rel * available) {
       fitted$wrap <- FALSE
       return(held(fitted, FALSE))
     }

@@ -132,10 +132,9 @@ cat("```{=openxml}\n", d$xml, "\n```\n", sep = "")
 ````
 
 The XML declares its own namespaces, so pandoc can place it in its
-document. We knitted a small document like this with pandoc 3.8.3 and
-rmarkdown, unzipped the .docx, and found the drawing in `word/document.xml`,
-between the paragraphs before and after it, and the file well-formed.
-We did not open the result in Word.
+document. A document knitted this way (pandoc 3.8.3) opens in Word with the
+drawing between the paragraphs before and after it, and a link on a node
+survives Word's export to PDF.
 
 Two limits. Pictures are left out (with a `mermaid2drawml_unsupported`
 warning when the diagram has any), and links are written as fields, which link

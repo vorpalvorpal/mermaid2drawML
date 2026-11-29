@@ -971,3 +971,210 @@ test_that("N1: a directory with every pinned package passes the check", {
   n1_dir()
   expect_no_error(check_mermaid2drawml())
 })
+
+# -- M5. A text with maths is never tight ------------------------------------------------
+#
+# Interface readings (the spec leaves them open):
+#   - The tight case is built as W2's tests build one: a node X (db shape
+#     "squareRect") drawn as a filled, stroked rect, with its label prim
+#     (anc_label) the same width as the rect: 120 px in a 120 px rect. Without
+#     maths that is tight (the row without slack, 120, is within the tight
+#     limit; wrap="none"); with maths, 120 * 1.15 = 138 > 120 so it is not
+#     wrapped either, and M5 makes it free instead of tight.
+#   - "Kept apart" is read as W2's "text too wide for the whole box" test
+#     reads it: the scene has a shape item with no text (label "") and a text
+#     item with placement "free", both with the same non-NA `parent`; in the
+#     XML there are two wps:wsp, the figure with no wps:txbx and no w:p, the
+#     text box a txBox="1" shape, both children of the same wpg:grpSp.
+#   - The figure keeps what it had: the shape's name (compared with the name
+#     the same figure has when a plain label is too wide for it), geometry,
+#     fill colour and line colour. "No fill and no line" for the text box is
+#     read as no a:solidFill (or other paint) in its spPr fill slot and in
+#     a:ln; an a:noFill or no a:ln at all are both accepted.
+#   - The text box's width is X3's, 120 * 1.15 * 1.25 + 4 = 176.5 px about the
+#     rect's centre; its height is M4's, 1.3 times the text prim's own box
+#     height (the row box), about the rect's centre. Tests run with
+#     `word_font_family = "Segoe UI"` as the M4 free-box tests do, so that
+#     the slack in force is 1.15 under either reading.
+#   - The text box's own name is not asserted (the spec does not say it).
+#   - Positions are in EMU through every enclosing group (abs_box()), with a
+#     tolerance of a tenth of a pixel.
+
+m5_render <- function(rows, box = c(20, 20, 120, 24), tw = box[[3]], th = box[[4]],
+                      fill = "#FFEEAA", stroke = "#112233", shape = "squareRect") {
+  dom <- "flowchart-X-0"
+  anc <- anc_node(dom, id = "X")
+  fig <- prim_rect(box[[1]], box[[2]], box[[3]], box[[4]], fill = fill, stroke = stroke)
+  fig$anc <- anc
+  txt <- prim_text(rows = rows, x = box[[1]] + (box[[3]] - tw) / 2,
+                   y = box[[2]] + (box[[4]] - th) / 2, w = tw, h = th, anc = anc_label(anc))
+  mini_render(list(fig, txt), viewBox = c(0, 0, 2 * box[[1]] + box[[3]], 2 * box[[2]] + box[[4]]),
+              db = mini_db(list(db_node("X", shape = shape, dom_id = dom, label = "Label"))))
+}
+m5_doc <- function(..., word_font_family = "Segoe UI") {
+  quietly_expected(dml_doc(build_diagram_xml(m5_render(...),
+                                             word_font_family = word_font_family)$xml))
+}
+
+# The figure (the wps:wsp with no text body) and the text box of a document
+# whose text was kept apart; fails when the document is not shaped like that.
+m5_parts <- function(doc) {
+  shapes <- all_wsp(doc)
+  expect_length(shapes, 2L)
+  boxes <- text_boxes(doc)
+  expect_length(boxes, 1L)
+  fig <- purrr::detect(as.list(shapes), function(s) is_missing_node(xfirst(s, "./wps:txbx")))
+  expect_false(is.null(fig))
+  list(fig = fig, box = boxes[[1]])
+}
+
+px <- 9525
+tol <- px / 10
+
+# What every kept-apart text must satisfy: the figure is the rect's exact box,
+# fill and line with no text; the text box is a transparent, square-wrapped
+# box about the rect's centre, wider (X3) and taller (M4) than the rect.
+expect_kept_apart <- function(doc, rect, box_h, ctl_name) {
+  p <- m5_parts(doc)
+  fig <- p$fig
+  box <- p$box
+  # the figure: exact box, no text at all, fill and line kept
+  fb <- abs_box(fig)
+  expect_near(unname(fb[["x"]]), rect[[1]] * px, tol = tol)
+  expect_near(unname(fb[["y"]]), rect[[2]] * px, tol = tol)
+  expect_near(unname(fb[["w"]]), rect[[3]] * px, tol = tol)
+  expect_near(unname(fb[["h"]]), rect[[4]] * px, tol = tol)
+  expect_length(xfind(fig, ".//w:p"), 0L)
+  expect_length(ofind(fig, ".//m:oMath"), 0L)
+  expect_false(is_missing_node(xfirst(fig, "./wps:bodyPr")))
+  expect_equal(xattr(xfirst(fig, "./wps:spPr/a:solidFill/a:srgbClr"), "val"), "FFEEAA")
+  expect_equal(xattr(xfirst(fig, "./wps:spPr/a:ln/a:solidFill/a:srgbClr"), "val"), "112233")
+  expect_equal(shape_name(fig), ctl_name)
+  # the text box: a text box, wrapped, no fill, no line, no autofit
+  expect_equal(xattr(xfirst(box, "./wps:cNvSpPr"), "txBox"), "1")
+  expect_equal(body_pr(box)[["wrap"]], "square")
+  expect_false(is_missing_node(xfirst(body_pr_node(box), "./a:noAutofit")))
+  expect_true(is_missing_node(xfirst(box, "./wps:spPr/a:solidFill")))
+  expect_true(is_missing_node(xfirst(box, "./wps:spPr/a:gradFill")))
+  expect_true(is_missing_node(xfirst(box, "./wps:spPr/a:ln/a:solidFill")))
+  # centred on the rect's centre, wider (X3) and taller (M4) than the rect
+  bb <- abs_box(box)
+  cx <- (rect[[1]] + rect[[3]] / 2) * px
+  cy <- (rect[[2]] + rect[[4]] / 2) * px
+  expect_near(unname(bb[["x"]] + bb[["w"]] / 2), cx, tol = tol)
+  expect_near(unname(bb[["y"]] + bb[["h"]] / 2), cy, tol = tol)
+  expect_near(unname(bb[["w"]]), (rect[[3]] * 1.15 * 1.25 + 4) * px, tol = tol)
+  expect_near(unname(bb[["h"]]), 1.3 * box_h * px, tol = tol)
+  expect_gt(unname(bb[["w"]]), rect[[3]] * px)
+  expect_gt(unname(bb[["h"]]), rect[[4]] * px)
+  # grouped with the figure
+  expect_equal(xml2::xml_path(xml2::xml_parent(box)), xml2::xml_path(xml2::xml_parent(fig)))
+  expect_equal(xml2::xml_name(xml2::xml_parent(box)), "grpSp")
+  p
+}
+
+# The name the figure has when a plain label is too wide for it (the existing
+# separated-label case).
+m5_ctl_name <- function(box = c(20, 20, 120, 24), th = box[[4]]) {
+  doc <- m5_doc(list(list(text_run("Label"))), box = box, tw = 1.15 * box[[3]], th = th)
+  shape_name(m5_parts(doc)$fig)
+}
+
+test_that("M5: a one-row maths text that would be tight is kept apart from its rect", {
+  # rect 120 x 24 at (20, 20), centre (80, 32); the row box is the same.
+  # Before: one shape holding the text, wrap="none" (120 <= 120, tight).
+  # Now: the rect without text; the text box is 120 * 1.15 * 1.25 + 4 = 176.5
+  # px wide and 1.3 * 24 = 31.2 px tall, centred on (80, 32).
+  rows <- list(list(math_run(X2, "x2")))
+  doc <- m5_doc(rows)
+  p <- expect_kept_apart(doc, c(20, 20, 120, 24), box_h = 24, ctl_name = m5_ctl_name())
+  # the equation is in the text box and nowhere else
+  expect_length(ofind(p$box, ".//m:oMath"), 1L)
+  expect_length(ofind(doc, "//m:oMath"), 1L)
+  expect_equal(otext(p$box), "x2")
+  # the scene
+  items <- build_scene(m5_render(rows))$items
+  tx <- texts_of(items)
+  expect_equal(nrow(tx), 1L)
+  expect_equal(tx$text[[1]]$placement, "free")
+  expect_true("math" %in% names(tx$text[[1]]$rows[[1]]))
+  expect_false(is.na(tx$text[[1]]$rows[[1]][["math"]][[1]]))
+  sh <- shapes_of(items)
+  expect_equal(nrow(sh), 1L)
+  expect_false(any(has_text(sh)))
+  expect_equal(sh$label, "")
+  expect_false(is.na(tx$parent))
+  expect_equal(tx$parent, sh$parent)
+})
+
+test_that("M5: a two-row text, one text row and one maths row, is kept apart with both rows", {
+  # rect 120 x 40 at (20, 20), centre (80, 40); the rows' box is 120 x 40.
+  # Text box: 176.5 px wide, 1.3 * 40 = 52 px tall, centred on (80, 40).
+  rows <- list(list(text_run("Note")), list(math_run(X2, "x2")))
+  doc <- m5_doc(rows, box = c(20, 20, 120, 40))
+  p <- expect_kept_apart(doc, c(20, 20, 120, 40), box_h = 40,
+                         ctl_name = m5_ctl_name(c(20, 20, 120, 40)))
+  ps <- as.list(xfind(p$box, ".//w:txbxContent/w:p"))
+  expect_length(ps, 2L)
+  expect_equal(paragraph_text(ps[[1]]), "Note")
+  expect_length(ofind(ps[[1]], ".//m:oMath"), 0L)
+  expect_length(ofind(ps[[2]], "./m:oMathPara/m:oMath"), 1L)
+  expect_equal(otext(ps[[2]]), "x2")
+  expect_length(ofind(doc, "//m:oMath"), 1L)
+  # the scene: one free text of two rows
+  items <- build_scene(m5_render(rows, box = c(20, 20, 120, 40)))$items
+  tx <- texts_of(items)
+  expect_equal(nrow(tx), 1L)
+  expect_equal(tx$text[[1]]$placement, "free")
+  expect_length(tx$text[[1]]$rows, 2L)
+  expect_false(any(has_text(shapes_of(items))))
+})
+
+test_that("M5: a row mixing text and an inline formula is kept apart too", {
+  # rect 120 x 24 at (20, 20); the same numbers as the one-row case
+  rows <- list(list(text_run("a "), math_run(X2, "x2")))
+  doc <- m5_doc(rows)
+  p <- expect_kept_apart(doc, c(20, 20, 120, 24), box_h = 24, ctl_name = m5_ctl_name())
+  ps <- as.list(xfind(p$box, ".//w:txbxContent/w:p"))
+  expect_length(ps, 1L)
+  expect_equal(oname(ps[[1]])[-1], c("w:r", "m:oMath"))
+  expect_equal(paragraph_text(ps[[1]]), "a ")
+  expect_equal(otext(ps[[1]]), "x2")
+  expect_length(ofind(doc, "//m:oMath"), 1L)
+})
+
+test_that("M5: guard: the same tight rect with a text without maths stays one shape, wrap=none", {
+  doc <- m5_doc(list(list(text_run("Label"))), word_font_family = NULL)
+  s <- the_wsp(doc)
+  expect_false(is_missing_node(xfirst(s, "./wps:txbx")))
+  expect_equal(body_pr(s)[["wrap"]], "none")
+  expect_equal(shape_paragraph_texts(s), "Label")
+  expect_length(text_boxes(doc), 0L)
+  expect_near(unname(shape_ext(s)), c(120, 24) * px, tol = tol)
+  items <- build_scene(m5_render(list(list(text_run("Label")))))$items
+  expect_equal(nrow(texts_of(items)), 0L)
+  expect_false(items[has_text(items), ]$text[[1]]$wrap)
+})
+
+test_that("M5: guard: a maths text that fits a roomy shape stays in it, wrapped", {
+  # rect 200 x 40; the row is 100 wide: 100 * 1.15 = 115 << 200
+  rows <- list(list(math_run(X2, "x2")))
+  doc <- m5_doc(rows, box = c(20, 20, 200, 40), tw = 100, th = 16)
+  s <- the_wsp(doc)
+  expect_equal(body_pr(s)[["wrap"]], "square")
+  expect_length(text_boxes(doc), 0L)
+  expect_length(ofind(s, ".//w:txbxContent/w:p/m:oMathPara/m:oMath"), 1L)
+  expect_near(unname(shape_ext(s)), c(200, 40) * px, tol = tol)
+  items <- build_scene(m5_render(rows, box = c(20, 20, 200, 40), tw = 100, th = 16))$items
+  expect_equal(nrow(texts_of(items)), 0L)
+  expect_true(items[has_text(items), ]$text[[1]]$wrap)
+})
+
+test_that("M5: guard: a free maths text stays one free text box", {
+  doc <- mdoc(list(math_text(list(list(math_run(X2, "x2"))))), word_font_family = "Segoe UI")
+  s <- the_wsp(doc)
+  expect_equal(xattr(xfirst(s, "./wps:cNvSpPr"), "txBox"), "1")
+  expect_equal(body_pr(s)[["wrap"]], "square")
+  expect_length(text_boxes(doc), 1L)
+  expect_length(ofind(s, ".//m:oMath"), 1L)
+})
