@@ -2,7 +2,8 @@ Package: mermaid2drawml
 Type: Package
 Title: Convert Mermaid Diagrams to Editable Word Shapes
 Version: 0.3.1
-Authors@R: person("Author", "Name", role = c("aut", "cre"), email = "author@example.com")
+Authors@R: person("Robin", "Shannon", role = c("aut", "cre"),
+    email = "32329438+vorpalvorpal@users.noreply.github.com")
 Description: Converts Mermaid diagrams of any type (flowcharts, sequence,
     class, state, entity-relationship, Gantt, pie, mind map and the others)
     to natively editable Microsoft Word shapes in DrawingML. Mermaid lays out
