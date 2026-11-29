@@ -4,7 +4,7 @@ pkgdown_sha: ~
 articles:
   known-differences: known-differences.html
   mermaid2drawml: mermaid2drawml.html
-last_built: 2026-11-29T11:24Z
+last_built: 2026-11-29T11:36Z
 urls:
   reference: https://vorpalvorpal.github.io/mermaid2drawML/reference
   article: https://vorpalvorpal.github.io/mermaid2drawML/articles

@@ -12,6 +12,17 @@ officer package, for example in R Markdown workflows. Run
 setup_mermaid2drawml() once after installation to install the required
 Node.js packages.
 
+## See also
+
+Useful links:
+
+- <https://vorpalvorpal.github.io/mermaid2drawML/>
+
+- <https://github.com/vorpalvorpal/mermaid2drawML>
+
+- Report bugs at <https://github.com/vorpalvorpal/mermaid2drawML/issues>
+
 ## Author
 
-**Maintainer**: Author Name <author@example.com>
+**Maintainer**: Robin Shannon
+<32329438+vorpalvorpal@users.noreply.github.com>
