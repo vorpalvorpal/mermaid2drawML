@@ -42,6 +42,7 @@ read_docx() |>
 `mermaid_to_word()` returns the DrawingML XML (`xml`), a table of what was
 drawn (`scene$items`, one row per Word shape), and the hyperlinks and pictures
 the XML refers to (`links`, `images`). The vignette
+[Getting started](vignettes/mermaid2drawml.Rmd)
 (`vignette("mermaid2drawml")`) covers sizing, fonts, R Markdown, several
 diagrams in one document, handling problems, and building documents yourself.
 
@@ -158,7 +159,8 @@ Word draws some things differently from the browser. The most visible:
 - Line ends Word cannot draw are small shapes grouped with their line.
 - Gradients with transparency are flattened against white.
 
-The vignette `vignette("known-differences")` lists them all, with the reason
+The vignette [Known differences from Mermaid](vignettes/known-differences.Rmd)
+(`vignette("known-differences")`) lists them all, with the reason
 for each and what you can do.
 
 ## Page size
@@ -166,8 +168,9 @@ for each and what you can do.
 Page sizes are A4. The default space for a diagram is A4 portrait with 1 inch
 margins, and a section the package adds (for a landscape diagram or
 `page_margins_in`) is A4. For another page, such as Letter, pass
-`page_width_in` and `page_height_in`. `vignette("mermaid2drawml")` has the
-details.
+`page_width_in` and `page_height_in`. The
+[Getting started](vignettes/mermaid2drawml.Rmd#fitting-the-page) vignette has
+the details.
 
 ## Not supported or deferred
 

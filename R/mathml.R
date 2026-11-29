@@ -12,26 +12,36 @@
 # its properties with, rpr = the Word run properties written into each run).
 
 # The large operators Word draws as n-ary structures (sum, product, integral).
-.mml_nary_chars <- c("∑", "∏", "∐", "∫", "∬", "∭", "∮",
-                     "⋃", "⋂", "⋁", "⋀", "⨁", "⨂")
+# ∑ ∏ ∐ ∫ ∬ ∭ ∮
+.mml_nary_chars <- c("\u2211", "\u220f", "\u2210", "\u222b", "\u222c", "\u222d", "\u222e",
+                     # ⋃ ⋂ ⋁ ⋀ ⨁ ⨂
+                     "\u22c3", "\u22c2", "\u22c1", "\u22c0", "\u2a01", "\u2a02")
 
 # Stretched braces and brackets over or under a base.
-.mml_brace_top <- c("⏞", "⎴")
-.mml_brace_bot <- c("⏟", "⎵")
+# ⏞ ⎴
+.mml_brace_top <- c("\u23de", "\u23b4")
+# ⏟ ⎵
+.mml_brace_bot <- c("\u23df", "\u23b5")
 
 # Bars over or under a base.
-.mml_bar_chars <- c("¯", "‾", "―")
+# ¯ ‾ ―
+.mml_bar_chars <- c("\u00af", "\u203e", "\u2015")
 
-# Accent characters and the combining mark Word writes for each.
-.mml_accents <- c("^" = "̂", "ˆ" = "̂", "~" = "̃", "˜" = "̃",
-                  "˙" = "̇", "¨" = "̈", "`" = "̀",
-                  "´" = "́", "ˇ" = "̌", "˘" = "̆",
-                  "ˉ" = "̄", "→" = "⃗", "⃗" = "⃗")
+# Accent characters and the combining mark Word writes for each (hat, tilde,
+# dot, diaeresis, grave, acute, caron, breve, macron, arrow; spacing forms
+# and their modifier-letter twins).
+.mml_accents <- c("^" = "\u0302", "\u02c6" = "\u0302", "~" = "\u0303", "\u02dc" = "\u0303",
+                  "\u02d9" = "\u0307", "\u00a8" = "\u0308", "`" = "\u0300",
+                  "\u00b4" = "\u0301", "\u02c7" = "\u030c", "\u02d8" = "\u0306",
+                  "\u02c9" = "\u0304", "\u2192" = "\u20d7", "\u20d7" = "\u20d7")
 
 # Brackets that open and close a fence; the bars do both.
-.mml_fence_open <- c("(", "[", "{", "⟨", "⌈", "⌊", "⟦", "〈")
-.mml_fence_close <- c(")", "]", "}", "⟩", "⌉", "⌋", "⟧", "〉")
-.mml_fence_bar <- c("|", "∣", "‖", "∥")
+# ⟨ ⌈ ⌊ ⟦ 〈
+.mml_fence_open <- c("(", "[", "{", "\u27e8", "\u2308", "\u230a", "\u27e6", "\u2329")
+# ⟩ ⌉ ⌋ ⟧ 〉
+.mml_fence_close <- c(")", "]", "}", "\u27e9", "\u2309", "\u230b", "\u27e7", "\u232a")
+# ∣ ‖ ∥
+.mml_fence_bar <- c("|", "\u2223", "\u2016", "\u2225")
 
 # mathvariant -> m:sty, and -> m:scr
 .mml_sty <- c(normal = "p", bold = "b", italic = "i", "bold-italic" = "bi")
@@ -135,7 +145,8 @@ mml_variant_props <- function(variant) {
 # mi, mn, mo, ms. Function names (more than one letter) stand upright.
 mml_token <- function(node, ctx) {
   text <- xml2::xml_text(node)
-  if (node_is_mo(node) && text %in% c("⁢", "⁣")) return(character())
+  # invisible times and invisible separator
+  if (node_is_mo(node) && text %in% c("\u2062", "\u2063")) return(character())
   props <- mml_variant_props(xml2::xml_attr(node, "mathvariant"))
   if (xml2::xml_name(node) == "mi" && length(props) == 0L && nchar(text) > 1L) {
     props <- mml_val("m:sty", "p")

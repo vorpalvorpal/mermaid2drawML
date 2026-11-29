@@ -115,12 +115,12 @@ chunk needs `results = "asis"`. Ask for self-contained XML with
 `links = "field"` and `embed_images = FALSE`, because pandoc has nowhere to
 put a hyperlink relationship or a picture file:
 
-````
+````{verbatim, lang = "markdown"}
 ---
 output: word_document
 ---
 
-`r ''````{r diagram, echo = FALSE, results = "asis"}
+```{r diagram, echo = FALSE, results = "asis"}
 library(mermaid2drawml)
 
 d <- mermaid_to_word(
@@ -128,7 +128,7 @@ d <- mermaid_to_word(
   links = "field", embed_images = FALSE
 )
 cat("```{=openxml}\n", d$xml, "\n```\n", sep = "")
-`r ''````
+```
 ````
 
 The XML declares its own namespaces, so pandoc can place it in its
