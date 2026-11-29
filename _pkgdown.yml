@@ -26,15 +26,3 @@ reference:
   - title: The package
     contents:
       - mermaid2drawml-package
-
-# DESCRIPTION's Authors@R is still a placeholder, so the site names no
-# author. Once it is filled in, delete the two blocks below to show the
-# authors and the citation in the sidebar and the footer again.
-home:
-  sidebar:
-    structure: [links, license, community, dev]
-
-footer:
-  structure:
-    left: package
-    right: built_with
