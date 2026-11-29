@@ -224,11 +224,12 @@ dml_pts <- function(x, y) sprintf("<a:pt x=\"%s\" y=\"%s\"/>", whole_number(x), 
 #'   a:path of its own. Word puts a line end on every sub-path of one
 #'   a:path, but only on the first path's start and the last path's end of
 #'   several; a filled shape keeps one a:path, so that its holes stay holes,
-#'   unless it is filled by the non-zero rule and has no hole (see
-#'   fills_by_sub_path(), R/emit.R).
+#'   unless it is filled by the non-zero rule (see fill_loops(), R/emit.R).
+#' @param parts A list of paths to write as the a:paths, in place of `path`
+#'   (fill_loops()).
 #' @noRd
-dml_cust_geom <- function(path, w, h, split = FALSE) {
-  parts <- if (split) subpaths(path) else list(path)
+dml_cust_geom <- function(path, w, h, split = FALSE, parts = NULL) {
+  if (is.null(parts)) parts <- if (split) subpaths(path) else list(path)
   paths <- vapply(parts, function(p) {
     xml_tag("a:path", w = w, h = h, .children = dml_path_segments(p))
   }, character(1))

@@ -730,3 +730,110 @@ test_that("S13: flowChartMagneticDisk: offsets h/3 and h/6", {
     expect_near(s13_insets(s, plain_box(), 70)[c(2, 4)], c(0, 2 / 3), tol = 0.01, info = s)
   }
 })
+
+# -- S6 amendment: loops inside one sub-path ----------------------------------------
+#
+# Interface readings: a path's bounding box is taken over all the a:pt of its
+# moveTo, lnTo and cubicBezTo children (controls included, so the cylinder's
+# arcs must be cut at their extremes for the ellipse's box to come out
+# exact), in px relative to the item's own box (path units scaled by ext /
+# path w; page scale 1). "Closed" is an a:close child.
+#
+# Subroutine polygon, inner rectangle 30..130 x 20..60 (w 100, h 40), then the
+# outer one 8 px wider on each side, one M..Z path of ten points; the item's
+# box is 22..138 x 20..60, so relative to it the inner loop's box is
+# (8, 0, 100, 40) and the outer's (0, 0, 116, 40).
+sub_d <- paste("M30,20 L130,20 L130,60 L30,60 L30,20 L22,20 L138,20 L138,60 L22,60 L22,20 Z")
+# Cylinder, w 100, rx 50, ry 5, h 40, top ellipse at y 30 (25..35): item box
+# 20..120 x 25..75; the ellipse's box relative to it is (0, 0, 100, 10).
+cyl_d <- paste("M20,30 a50,5 0 0,0 100,0 a50,5 0 0,0 -100,0 l0,40 a50,5 0 0,0 100,0 l0,-40")
+
+s6b_wsp <- function(d, rule = NULL, fill = "#ECECFF", bbox = NULL) {
+  p <- prim_path(d, bbox = bbox, fill = fill, stroke = if (is.null(fill)) "#9370DB" else NULL)
+  if (!is.null(rule)) p <- with_rule(p, rule)
+  the_wsp(generic_doc(list(p)))
+}
+s6b_bbox <- function(path, wsp) {
+  k <- (xfind(wsp, "./wps:spPr/a:xfrm/a:ext") |> xnum("cx")) / 9525 / xnum(path, "w")
+  pts <- xfind(path, "./a:moveTo/a:pt | ./a:lnTo/a:pt | ./a:cubicBezTo/a:pt")
+  x <- xnum(pts, "x") * k
+  y <- xnum(pts, "y") * k
+  c(min(x), min(y), max(x) - min(x), max(y) - min(y))
+}
+s6b_closed <- function(path) length(xfind(path, "./a:close")) >= 1L
+s6b_n <- function(d, rule = NULL, fill = "#ECECFF", bbox = NULL) {
+  length(custgeom_paths(s6b_wsp(d, rule, fill, bbox)))
+}
+cyl_box <- c(20, 25, 100, 50)
+
+test_that("S6b: the subroutine polygon (one M..Z, ten points) is two closed a:paths, inner then outer", {
+  w <- s6b_wsp(sub_d)
+  paths <- custgeom_paths(w)
+  expect_length(paths, 2L)
+  expect_true(all(purrr::map_lgl(as.list(paths), s6b_closed)))
+  expect_near(s6b_bbox(paths[[1]], w), c(8, 0, 100, 40), tol = 0.01)
+  expect_near(s6b_bbox(paths[[2]], w), c(0, 0, 116, 40), tol = 0.01)
+})
+
+test_that("S6b: the same ten points as a polygon prim are two a:paths too", {
+  pts <- list(c(30, 20), c(130, 20), c(130, 60), c(30, 60), c(30, 20), c(22, 20), c(138, 20),
+              c(138, 60), c(22, 60), c(22, 20))
+  w <- the_wsp(generic_doc(list(prim_poly(pts, fill = "#ECECFF", stroke = NULL))))
+  expect_length(custgeom_paths(w), 2L)
+})
+
+test_that("S6b: the cylinder path (top ellipse, then body) is two closed a:paths, one the ellipse", {
+  w <- s6b_wsp(cyl_d, bbox = cyl_box)
+  paths <- custgeom_paths(w)
+  expect_length(paths, 2L)
+  expect_true(all(purrr::map_lgl(as.list(paths), s6b_closed)))
+  boxes <- purrr::map(as.list(paths), s6b_bbox, wsp = w)
+  hit <- purrr::map_lgl(boxes, function(b) all(abs(b - c(0, 0, 100, 10)) <= 0.01))
+  expect_equal(sum(hit), 1L, info = paste(purrr::map_chr(boxes, paste, collapse = " "), collapse = " | "))
+})
+
+test_that("S6b: evenodd, or no fill, keeps the one a:path", {
+  for (d in c(sub_d, cyl_d)) {
+    bb <- if (d == cyl_d) cyl_box else NULL
+    expect_equal(s6b_n(d, "evenodd", bbox = bb), 1L)
+    expect_equal(s6b_n(d, fill = NULL, bbox = bb), 1L)
+  }
+})
+
+test_that("S6b: a plain rectangle, and a sub-path that never revisits a vertex, are one a:path", {
+  expect_equal(s6b_n("M30,20 L130,20 L80,60 Z"), 1L)
+  expect_equal(s6b_n("M30,20 L130,20 L130,60 L30,60 L30.5,20.3 L80,20 Z"), 1L)
+})
+
+test_that("S6b: a loop wound the other way inside one sub-path (a real hole) stays one a:path", {
+  # outer clockwise (shoelace > 0); the inner leaves and rejoins the top edge
+  # at (50, 20): (50,20) (40,30) (60,30) is anticlockwise
+  expect_equal(s6b_n("M20,20 L50,20 L40,30 L60,30 L50,20 L80,20 L80,60 L20,60 Z"), 1L)
+  # the same inner loop wound the same way is its own a:path
+  expect_equal(s6b_n("M20,20 L50,20 L60,30 L40,30 L50,20 L80,20 L80,60 L20,60 Z"), 2L)
+})
+
+test_that("S6b: a revisit within 0.005 px counts, one at 0.5 px does not", {
+  tail <- "L22,10 L138,10 L138,70 L22,70 Z"
+  expect_equal(s6b_n(paste("M30,20 L130,20 L130,60 L30,60 L30.004,20", tail)), 2L)
+  expect_equal(s6b_n(paste("M30,20 L130,20 L130,60 L30,60 L30.5,20", tail)), 1L)
+})
+
+test_that("S6b: an out-and-back spur (a loop of no area) is not split off", {
+  expect_equal(s6b_n("M20,20 L80,20 L80,60 L20,60 L20,20 L10,20 L20,20 Z"), 1L)
+  expect_equal(s6b_n("M20,20 L80,20 L90,20 L80,20 L80,60 L20,60 Z"), 1L)
+})
+
+test_that("S6b: a registered subroutine whose label does not fit, drawn from the polygon, has two a:paths", {
+  # box 22..138 x 20..60 (w 116): text rectangle 0.75 * 116 = 87; a 100 px
+  # label needs 104: does not fit, fits the box
+  dom <- "flowchart-X-0"
+  anc <- anc_node(dom, id = "X")
+  p <- prim_path(sub_d, fill = "#ECECFF", stroke = "#9370DB", anc = anc)
+  txt <- prim_text("Label", x = 30, y = 32, w = 100, h = 16, anc = anc_label(anc))
+  r <- mini_render(list(p, txt), viewBox = c(0, 0, 200, 100),
+                   db = mini_db(list(db_node("X", shape = "subroutine", dom_id = dom, label = "Label"))))
+  node <- shape_named(dml_doc(build_diagram_xml(r)$xml), node_name("X"))
+  expect_true(shape_is_custom(node))
+  expect_length(custgeom_paths(node), 2L)
+})

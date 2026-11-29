@@ -382,29 +382,129 @@ geometry_xml <- function(it, w, h, s) {
   }
   if (!is.na(it$prst)) return(dml_prst_geom(it$prst, it$adj))
   if (is.null(it$path)) return(dml_prst_geom("rect"))
-  local <- path_map_points(it$path, function(x, y) list(x = (x - it$x) * s, y = (y - it$y) * s))
+  to_local <- function(path) path_map_points(path, function(x, y) list(x = (x - it$x) * s, y = (y - it$y) * s))
+  local <- to_local(it$path)
+  # A filled non-zero outline is written one a:path per loop (fill_loops()).
   # Word puts a line end on every sub-path of one a:path (a hand-drawn edge,
-  # which rough.js strokes twice, would show four heads).
-  dml_cust_geom(local, w, h, split = has_line_end(it) || fills_by_sub_path(it))
+  # which rough.js strokes twice, would show four heads), so an item with a
+  # line end is written one a:path per sub-path.
+  # The loops are found in px (a revisit is within 0.01 px), then written in EMU.
+  loops <- fill_loops(it)
+  if (length(loops) > 1L) return(dml_cust_geom(local, w, h, parts = purrr::map(loops, to_local)))
+  dml_cust_geom(local, w, h, split = has_line_end(it))
 }
 
-#' Whether a filled outline is written as one a:path per sub-path
+#' The a:paths a filled outline is written as, one per same-winding loop
 #'
-#' SVG fills by the non-zero rule: sub-paths that all wind the same way
-#' (a subroutine's inner and outer rectangle, a cylinder's top ellipse and
-#' its body) are filled everywhere. Word fills one a:path by the even-odd
-#' rule, leaving doubly covered parts empty, but fills each of several
-#' a:paths on its own. So a filled, non-zero outline of more than one
-#' sub-path, all winding one way, is split; a real hole (mixed windings) and
-#' an even-odd fill stay one a:path.
+#' SVG fills by the non-zero rule: loops that all wind the same way (a
+#' subroutine's inner and outer rectangle, a cylinder's top ellipse and its
+#' body) are filled everywhere. Word fills one a:path by the even-odd rule,
+#' leaving doubly covered parts empty, but fills each of several a:paths on
+#' its own. Mermaid draws such figures as one sub-path that returns to a
+#' vertex it has visited and carries on, so the outline is cut into loops
+#' (path_loops()), not just by sub-path. A loop wound the other way (a real
+#' hole) stays in the a:path of the loop that contains it, and a loop of no
+#' area stays with the loop it hangs from. An even-odd or unfilled outline is
+#' written as it came.
+#' @return A list of paths, one per a:path, or NULL when the outline is
+#'   written whole.
 #' @noRd
-fills_by_sub_path <- function(it) {
-  if (is.na(it$fill) || !identical(it$fill_rule, "nonzero") || is.null(it$path)) return(FALSE)
-  areas <- purrr::map_dbl(subpaths(it$path), signed_area)
-  length(areas) > 1L && (all(areas >= 0) || all(areas <= 0))
+fill_loops <- function(it) {
+  if (is.na(it$fill) || !identical(it$fill_rule, "nonzero") || is.null(it$path)) return(NULL)
+  group_loops(path_loops(it$path))
 }
 
-# The signed area of a sub-path's polygon through its points (control points
+# Two points are one vertex when they lie within this many px.
+.vertex_tol <- 0.01
+# A loop whose area is below this many px squared has no area.
+.area_tol <- 1e-6
+
+#' A path cut into closed loops
+#'
+#' Walking each sub-path, whenever the current point coincides with a vertex
+#' already on the open chain, the segments since that vertex are cut out as a
+#' loop of their own and the walk carries on from that vertex. What remains
+#' at the end of the sub-path is the last loop (a fill closes it).
+#' @return A list of paths: the loops, closed, in the order they were cut.
+#' @noRd
+path_loops <- function(path) {
+  purrr::list_flatten(purrr::map(subpaths(path), sub_path_loops))
+}
+
+sub_path_loops <- function(sp) {
+  step <- function(state, i) {
+    chain <- state$chain
+    near <- which(hypot(sp$x[chain] - sp$x[i], sp$y[chain] - sp$y[i]) <= .vertex_tol)
+    if (length(near) == 0L) return(list(chain = c(chain, i), cut = state$cut))
+    k <- max(near)
+    loop <- list(start = chain[k], rows = c(chain[-seq_len(k)], i))
+    list(chain = chain[seq_len(k)], cut = c(state$cut, list(loop)))
+  }
+  segs <- which(sp$cmd %in% c("L", "C"))
+  end <- purrr::reduce(segs, step, .init = list(chain = 1L, cut = list()))
+  last <- if (length(end$chain) > 1L) {
+    list(list(start = end$chain[1L], rows = end$chain[-1L]))
+  }
+  purrr::map(c(end$cut, last), function(l) loop_path(sp, l$start, l$rows))
+}
+
+# A loop as a path: a moveTo at its start vertex, its segments, a close.
+loop_path <- function(sp, start, rows) {
+  purrr::list_rbind(list(
+    path_tbl("M", x = sp$x[start], y = sp$y[start]),
+    sp[rows, ],
+    path_tbl("Z")
+  ))
+}
+
+hypot <- function(dx, dy) sqrt(dx^2 + dy^2)
+
+#' Loops grouped into the a:paths they are written as
+#'
+#' The loops that wind as the largest one does each get an a:path. A loop
+#' wound the other way goes into the smallest of those that contains it (a
+#' hole), or is an a:path of its own when none does. A loop of no area is
+#' written, unclosed, in the a:path of the loop before it (the first, if it
+#' comes first).
+#' @return A list of paths, or NULL when there is one a:path.
+#' @noRd
+group_loops <- function(loops) {
+  areas <- purrr::map_dbl(loops, signed_area)
+  solid <- abs(areas) > .area_tol
+  if (sum(solid) < 2L) return(NULL)
+  main <- solid & sign(areas) == sign(areas[which.max(abs(areas))])
+  host <- seq_along(loops)
+  host[!main & solid] <- purrr::map_int(which(!main & solid), function(i) {
+    inside <- which(main & purrr::map_lgl(seq_along(loops), function(j) loop_contains(loops[[j]], loops[[i]])))
+    if (length(inside) == 0L) i else inside[which.min(abs(areas[inside]))]
+  })
+  # A loop of no area follows the last loop with area before it.
+  prev <- cummax(ifelse(solid, seq_along(loops), 0L))
+  nxt <- which(solid)[1L]
+  host[!solid] <- ifelse(prev[!solid] > 0L, host[pmax(prev[!solid], 1L)], host[nxt])
+  heads <- sort(unique(host[solid & host == seq_along(loops)]))
+  purrr::map(heads, function(h) {
+    mine <- which(host == h)
+    purrr::list_rbind(purrr::map(mine, function(i) {
+      if (solid[i]) loops[[i]] else loops[[i]][loops[[i]]$cmd != "Z", ]
+    }))
+  })
+}
+
+# Whether the average of a loop's vertices lies inside another loop's polygon.
+loop_contains <- function(outer, inner) {
+  pts <- function(l) l[l$cmd != "Z", ]
+  o <- pts(outer)
+  i <- pts(inner)
+  px <- mean(i$x)
+  py <- mean(i$y)
+  j <- c(nrow(o), seq_len(nrow(o) - 1L))
+  crosses <- (o$y > py) != (o$y[j] > py) &
+    px < (o$x[j] - o$x) * (py - o$y) / (o$y[j] - o$y) + o$x
+  sum(crosses, na.rm = TRUE) %% 2L == 1L
+}
+
+# The signed area of a loop's polygon through its points (control points
 # of curves included): positive when it runs clockwise with y down.
 signed_area <- function(path) {
   pts <- path[path$cmd != "Z", ]

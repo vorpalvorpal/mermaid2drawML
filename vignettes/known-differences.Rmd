@@ -97,6 +97,10 @@ shape and is grouped with it. Moving the shape alone leaves the text behind; mov
 group, which moves both. Why: Word would otherwise widen the shape to fit the
 text.
 
+**Word shades the top of a cylinder.** Word draws the top face of its
+cylinder preset in a lighter tone of the fill, where Mermaid's is one flat
+colour. Why: Word.
+
 **A few presets look a little different.** Word draws these presets its own
 way, and they are kept because they show the same figure: the paper tape
 (Word's wave is not Mermaid's), the document, the manual input, the internal
@@ -111,6 +115,10 @@ width, and nothing below 4 pt. The package picks the nearest. So sequence
 diagram heads are a little longer and narrower than Mermaid's, and heads on
 thick edges are a little smaller beside their shaft. Why: Word. Nothing to
 do.
+
+**The class diagram's open arrowhead is filled.** Mermaid draws the head of
+an association or dependency as a heavy barb. Word's nearest line end is its
+filled "stealth" arrow. Why: Word.
 
 **Arrowheads look large on a diagram scaled far down.** Word cannot draw a
 line end under 4 pt. Why: Word. Use a larger page or split the diagram.
@@ -195,8 +203,11 @@ linked shape with no text gets no link, and nothing warns you. Why: Word.
 ## Page layout
 
 **The drawing is as large as Mermaid's.** It includes Mermaid's own padding
-round the diagram, so there is some white space at its edges. Why: choice,
-so that everything sits where Mermaid put it.
+round the diagram, so there is some white space at its edges. A diagram
+fitted to the full height of the page takes all of that height, so a caption
+or paragraph you put with it moves to the next page. Why: choice, so that
+everything sits where Mermaid put it. To keep a caption on the same page,
+pass a smaller `page_height_in`.
 
 **Every drawing holds an invisible frame.** Its first shape is an invisible
 rectangle named `mermaid:frame`, as large as the drawing. It keeps Word from
