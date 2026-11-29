@@ -614,3 +614,29 @@ custgeom_parts <- function(node) {
        path_attrs = names(xml2::xml_attrs(path1)), ops = ops,
        child_order = xml2::xml_name(xml2::xml_children(cg)))
 }
+
+# -- Readers added for the line and paint rules (test-lines-paint.R) ---------------
+
+# The a:ln of a shape (xml_missing when it has none).
+ln_node <- function(node) xfirst(node, "./wps:spPr/a:ln")
+
+# A line's custom dash: one row per a:ds, columns d and sp (100000ths of the
+# written width); zero rows when there is no a:custDash.
+ln_custdash <- function(ln) {
+  ds <- xfind(ln, "./a:custDash/a:ds")
+  tibble::tibble(d = xnum(ds, "d"), sp = xnum(ds, "sp"))
+}
+
+# The cap attribute of an a:ln: "rnd", "sq", "flat", or NA when not written.
+ln_cap <- function(ln) xattr(ln, "cap")
+
+# The join element of an a:ln as list(kind = "miter" | "round" | "bevel" |
+# "none", lim = the miter's lim or NA).
+ln_join <- function(ln) {
+  j <- xfirst(ln, "./a:miter | ./a:round | ./a:bevel")
+  if (is_missing_node(j)) return(list(kind = "none", lim = NA_real_))
+  list(kind = xml2::xml_name(j), lim = xnum(j, "lim"))
+}
+
+# The names of an a:ln's element children, in order.
+ln_child_names <- function(ln) xml2::xml_name(xml2::xml_children(ln))

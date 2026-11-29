@@ -75,7 +75,11 @@
 //                     line {x1, y1, x2, y2} | poly {points, closed} | path {d},
 //               fill "#RRGGBB" | null, fill_a, fill_approx (paint server),
 //               fill_grad?, stroke, stroke_a, stroke_approx (paint server),
-//               stroke_grad?, stroke_w (root units), dash [..] | null,
+//               stroke_grad?, stroke_w (root units), dash [..] | null (dash,
+//               gap, dash, gap, ... in root units), cap ("butt" | "round" |
+//               "square", the computed stroke-linecap), join ("miter" |
+//               "round" | "bevel"; miter-clip and arcs count as "miter") and
+//               miter_limit (the computed stroke-miterlimit; 4 by default),
 //               marker_start, marker_end (marker ids) | null, inline?.
 //               fill_a / stroke_a include fill-/stroke-opacity and the opacity
 //               of the element and its ancestors.
@@ -98,7 +102,10 @@
 //               of the v, clamped; alphas and text colours are untouched.
 //               HTML boxes with a background inside a foreignObject are rect
 //               prims with html: true and identity m, placed just before that
-//               foreignObject's other prims.
+//               foreignObject's other prims. A block-level element gives one
+//               box; an inline element (display: inline) paints only on its
+//               own line fragments, so it gives one box per client rect with
+//               a size, and none when it holds only a block.
 //   text        html (foreignObject or SVG <text>), anchor ("start" |
 //               "middle" | "end"), rot (degrees, clockwise), bbox, rows
 //               [{ bbox, runs: [{ t, bold, italic, underline, color, alpha,
@@ -554,6 +561,10 @@ async function pageMain({ code, config, svgId, zen, packs, tidy, wantSvg }) {
       ? null : v.map((x) => r3(x * scale));
   };
 
+  const capOf = (s) => (s === 'round' || s === 'square' ? s : 'butt');
+  const joinOf = (s) => (s === 'round' || s === 'bevel' ? s : 'miter');
+  const limitOf = (s) => { const v = parseFloat(s); return Number.isFinite(v) && v >= 1 ? r3(v) : 4; };
+
   // -- fonts --
   const GENERIC = {
     'sans-serif': 'Arial', serif: 'Times New Roman', monospace: 'Courier New', cursive: 'Comic Sans MS',
@@ -681,6 +692,9 @@ async function pageMain({ code, config, svgId, zen, packs, tidy, wantSvg }) {
       stroke: stroke.colour, stroke_a: stroke.a, stroke_approx: stroke.approx, ...gradField('stroke_grad', stroke),
       stroke_w: stroke.colour ? r3(width * scale) : 0,
       dash: stroke.colour ? parseDash(cs.strokeDasharray, scale) : null,
+      cap: stroke.colour ? capOf(cs.strokeLinecap) : 'butt',
+      join: stroke.colour ? joinOf(cs.strokeLinejoin) : 'miter',
+      miter_limit: stroke.colour ? limitOf(cs.strokeMiterlimit) : 4,
       marker_start: marker(cs.markerStart), marker_end: marker(cs.markerEnd),
       ...(ctx.inline ? { inline: true } : {}),
     }];
@@ -871,21 +885,32 @@ async function pageMain({ code, config, svgId, zen, packs, tidy, wantSvg }) {
     const op = ctx.op * htmlOpacity(el, fo);
     const fill = paintOf(cs.backgroundColor, op, ctx.br);
     if (fill.colour === null) return [];
-    const r = el.getBoundingClientRect();
-    if (!(r.width > 0 && r.height > 0)) return [];
-    const box = boxThrough(ctx.rootInv, rectBox(r));
+    // An inline element paints only on its own line fragments: one box per
+    // client rect with a size, leaving out the rect of a block it holds (the
+    // browser lists that block among its client rects, but the span does not
+    // paint it); none for a span holding only a block.
+    const near = (a, b) => ['x', 'y', 'width', 'height'].every((k) => Math.abs(a[k] - b[k]) < 0.5);
+    const blockKids = [...el.children].filter((k) => !/^(inline|contents|none)/.test(getComputedStyle(k).display))
+      .map((k) => k.getBoundingClientRect());
+    const rects = cs.display === 'inline'
+      ? [...el.getClientRects()].filter((r) => !blockKids.some((b) => near(r, b)))
+      : [el.getBoundingClientRect()];
     const bw = num(cs.borderTopWidth, 0);
     const border = bw > 0 && cs.borderTopStyle !== 'none' && cs.borderTopStyle !== 'hidden' ? paintOf(cs.borderTopColor, op, ctx.br) : NO_PAINT;
     const rad = r3(num(cs.borderTopLeftRadius, 0) * scale);
-    return [{
-      ...head('rect', el.tagName.toLowerCase(), el, ctx, box),
-      m: IDENTITY,
-      geom: { x: r3(box[0]), y: r3(box[1]), w: r3(box[2]), h: r3(box[3]), rx: rad, ry: rad },
-      fill: fill.colour, fill_a: fill.a, fill_approx: false,
-      stroke: border.colour, stroke_a: border.a, stroke_approx: false, stroke_w: border.colour ? r3(bw * scale) : 0,
-      dash: null, marker_start: null, marker_end: null,
-      html: true,
-    }];
+    return rects.filter((r) => r.width > 0 && r.height > 0).map((r) => {
+      const box = boxThrough(ctx.rootInv, rectBox(r));
+      return {
+        ...head('rect', el.tagName.toLowerCase(), el, ctx, box),
+        m: IDENTITY,
+        geom: { x: r3(box[0]), y: r3(box[1]), w: r3(box[2]), h: r3(box[3]), rx: rad, ry: rad },
+        fill: fill.colour, fill_a: fill.a, fill_approx: false,
+        stroke: border.colour, stroke_a: border.a, stroke_approx: false, stroke_w: border.colour ? r3(bw * scale) : 0,
+        cap: 'butt', join: 'miter', miter_limit: 4,
+        dash: null, marker_start: null, marker_end: null,
+        html: true,
+      };
+    });
   };
   // An image's own box, in the space its matrix starts from, as a rect's is.
   const boxGeom = (b) => ({ x: r3(b[0]), y: r3(b[1]), w: r3(b[2]), h: r3(b[3]) });
