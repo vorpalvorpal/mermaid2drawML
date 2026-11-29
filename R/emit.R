@@ -345,6 +345,9 @@ dash_preset <- function(dash, stroke_w) {
 #' relative to its box, or a plain rectangle for a free text box
 #' @noRd
 geometry_xml <- function(it, w, h, s) {
+  if (isTRUE(it$freeform) && it$prst %in% .freeform_presets) {
+    return(dml_freeform_geom(it$prst, it$adj))
+  }
   if (!is.na(it$prst)) return(dml_prst_geom(it$prst, it$adj))
   if (is.null(it$path)) return(dml_prst_geom("rect"))
   local <- path_map_points(it$path, function(x, y) list(x = (x - it$x) * s, y = (y - it$y) * s))
@@ -360,17 +363,48 @@ shape_role <- function(it) {
   if (isFALSE(it$closed) && is.na(it$fill) && is.null(it$text)) "connector" else "shape"
 }
 
+# Whether an item is a free text box written wider and wrapped (X3).
+widened <- function(it) it$kind == "text" && it$text$align %in% c("center", "right")
+
+# The box c(x, y, w, h), root px, an item is written in. A free text box is
+# unwrapped, so Word sets its text from the left edge: a centred or right-
+# aligned one is written wider and wrapped, about the same centre or right
+# edge, so that text Word sets wider than the browser measured does not
+# drift. The extra width is invisible (no fill, no line). A rotated box
+# turns about its centre, so a right edge is kept by moving the centre back
+# along the text's own direction.
+written_box <- function(it, style) {
+  box <- c(it$x, it$y, it$w, it$h)
+  if (!widened(it)) return(box)
+  wide <- it$w * text_slack(style$font_family, style$font_scale) * 1.25 + 4
+  back <- if (it$text$align == "right") (wide - it$w) / 2 else 0
+  a <- it$rot * pi / 180
+  centre <- c(it$x + it$w / 2, it$y + it$h / 2) - back * c(cos(a), sin(a))
+  c(centre[[1]] - wide / 2, centre[[2]] - it$h / 2, wide, it$h)
+}
+
+# The span c(left, right), across, px, that Word centres an item's text in:
+# a merged text's body is the shape less the text rectangle's gap and the
+# insets, a free text's its own box.
+text_body <- function(it) {
+  if (it$kind == "text") return(c(it$text$box[[1]], it$text$box[[1]] + it$text$box[[3]]))
+  gap <- if (isTRUE(it$freeform)) NA_real_ else
+    figure_text_rect(it$prst, it$adj, it$w, it$h)[["offset"]]
+  body_span(c(it$x, it$y, it$w, it$h), it$text$insets, if (is.na(gap)) 0 else gap)
+}
+
 shape_xml <- function(it, items, origin, ctx) {
   s <- ctx$scale
-  w <- emu_size(it$w, s)
-  h <- emu_size(it$h, s)
   free_text <- it$kind == "text"
+  box <- written_box(it, ctx$style)
+  w <- emu_size(box[[3]], s)
+  h <- emu_size(box[[4]], s)
   stroked <- !free_text && !is.na(it$stroke)
   line_w <- if (stroked) line_emu(it$stroke_w, ctx) else 0
   frame <- list(box = c(it$x, it$y, it$w, it$h), rot = it$rot, flip_h = it$flip_h,
                 flip_v = it$flip_v)
   sp_pr <- c(
-    dml_xfrm(emu(it$x - origin[[1]], s), emu(it$y - origin[[2]], s), w, h,
+    dml_xfrm(emu(box[[1]] - origin[[1]], s), emu(box[[2]] - origin[[2]], s), w, h,
              rot = it$rot, flip_h = it$flip_h, flip_v = it$flip_v),
     geometry_xml(it, w, h, s),
     paint_xml(if (free_text) NA_character_ else it$fill, it$fill_a, it$fill_grad,
@@ -382,11 +416,15 @@ shape_xml <- function(it, items, origin, ctx) {
            tail_size = end_sizes(it$tail_len, it$tail_w, s, line_w))
   )
   has_text <- !is.null(it$text) && length(it$text$rows) > 0L
+  wrapped <- isTRUE(it$text$wrap) || widened(it)
   dml_wsp(
     it$name, shape_role(it), sp_pr,
-    txbx = if (has_text) dml_txbx(it$text, ctx$style, href = ctx$field_href(it$href)),
+    txbx = if (has_text) {
+      dml_txbx(it$text, ctx$style, body = text_body(it), wrapped = wrapped,
+               href = ctx$field_href(it$href))
+    },
     body_pr = if (has_text) {
-      dml_body_pr(emu(it$text$insets, s), it$text$valign, wrap = isTRUE(it$text$wrap))
+      dml_body_pr(emu(it$text$insets, s), it$text$valign, wrap = wrapped)
     } else {
       xml_tag("wps:bodyPr")
     },

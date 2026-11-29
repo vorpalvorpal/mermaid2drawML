@@ -297,7 +297,8 @@ test_that("the warning follows the main text size, the one carried by the most c
 # -- Body properties and text boxes --------------------------------------------
 
 test_that("a free text box: no fill, no line, its own box, wrap none, zero insets", {
-  doc <- one_text_doc("Free", x = 30, y = 40, w = 50, h = 20)
+  # left-aligned: a centred or right-aligned one is written wider and wrapped (X3)
+  doc <- one_text_doc("Free", x = 30, y = 40, w = 50, h = 20, anchor = "start")
   box <- the_wsp(doc)
   expect_equal(xattr(xfirst(box, "./wps:cNvSpPr"), "txBox"), "1")
   expect_equal(shape_fill(box)$kind, "none")

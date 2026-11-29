@@ -100,7 +100,12 @@
 //   text        html (foreignObject or SVG <text>), anchor ("start" |
 //               "middle" | "end"), rot (degrees, clockwise), bbox, rows
 //               [{ bbox, runs: [{ t, bold, italic, underline, color, alpha,
-//               size, family, font }] }]. alpha is the colour's alpha times
+//               size, family, font }], spacing? }]. spacing is px per gap
+//               between the row's characters, negative when squeezed, for an
+//               SVG text whose textLength makes the browser change the gaps
+//               (lengthAdjust "spacing", the default): (drawn length -
+//               natural length) / (characters - 1). Rows without textLength
+//               report nothing. alpha is the colour's alpha times
 //               fill-opacity (SVG text) and the opacity of the element and its
 //               ancestors. underline counts text-decoration on any ancestor up
 //               to the root svg. For rotated text every box is the unrotated
@@ -713,7 +718,7 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
       const style = styleOf(parent, tc);
       const ltr = pcs.direction === 'ltr';
       // At g (an index into node.data) is the word's text; whitespace before it in the source?
-      const word = (t, box, g) => ({ t, style, box, ltr, space: offsets[k] + g > 0 && /\s/.test(full[offsets[k] + g - 1]) });
+      const word = (t, box, g) => ({ t, style, box, ltr, src: parent, space: offsets[k] + g > 0 && /\s/.test(full[offsets[k] + g - 1]) });
       if (!PRESERVE.test(pcs.whiteSpace)) {
         return [...node.data.matchAll(/\S+/g)].flatMap((mt) => {
           const rects = rectsOf(node, mt.index, mt.index + mt[0].length);
@@ -765,6 +770,25 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
     const before = last && sep ? [...runs.slice(0, -1), { ...last, t: last.t + sep }] : runs;
     return [...before, { t: w.t, ...w.style }];
   }, []);
+  // SVG textLength with spacing adjustment (the default) makes the browser
+  // change every gap between characters so that the text is exactly that
+  // long (Mermaid's C4 stereotypes). The change per gap, px: (drawn length -
+  // natural length) / (characters - 1), the natural length measured with the
+  // attribute off. null when the row's text has no such attribute.
+  const squeezeOf = (words, tc) => {
+    const holderOf = (e) => (!e || !e.hasAttribute ? null
+      : e.hasAttribute('textLength') ? e : e === tc.stop ? null : holderOf(e.parentElement));
+    const holder = tc.html || words.length === 0 ? null : holderOf(words[0].src);
+    if (!holder || holder.getAttribute('lengthAdjust') === 'spacingAndGlyphs') return null;
+    const chars = holder.getNumberOfChars();
+    if (!(chars > 1)) return null;
+    const drawn = holder.textLength.baseVal.value;
+    const attr = holder.getAttribute('textLength');
+    holder.removeAttribute('textLength');
+    const natural = holder.getComputedTextLength();
+    holder.setAttribute('textLength', attr);
+    return r4(((drawn - natural) / (chars - 1)) * tc.scale);
+  };
   const ALIGN = { left: 'start', start: 'start', center: 'middle', right: 'end', end: 'end', justify: 'start', '-webkit-center': 'middle' };
   const blockOf = (el, stop) =>
     (el === stop || !el.parentElement || !/^inline/.test(getComputedStyle(el).display) ? el : blockOf(el.parentElement, stop));
@@ -791,7 +815,10 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
       html,
       anchor: html ? htmlAnchor(el) : (['start', 'middle', 'end'].includes(anchor) ? anchor : 'start'),
       rot,
-      rows: local.map((r) => ({ bbox: roundBox(placeBox(frame, r.box)), runs: mergeRuns(r.words) })),
+      rows: local.map((r) => {
+        const spacing = squeezeOf(r.words, tc);
+        return { bbox: roundBox(placeBox(frame, r.box)), runs: mergeRuns(r.words), ...(spacing === null ? {} : { spacing }) };
+      }),
     }];
   };
 

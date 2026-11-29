@@ -121,6 +121,12 @@
 #                   M/L/Z), x, y (end point, NA for Z); see R/geometry.R.
 #                   Subtract the item's x, y to get a:path coordinates; the
 #                   path's own extent is the item's w, h. NULL otherwise.
+#   freeform   lgl  TRUE for a figure of one of the presets ellipse, diamond,
+#                   hexagon, roundRect, parallelogram and trapezoid whose text
+#                   fits the figure's box but not the preset's text rectangle:
+#                   the emitter writes the preset's own outline as custom
+#                   geometry (whose text rectangle is the whole box), with the
+#                   text wrapped inside it. FALSE for everything else.
 #   closed     lgl  FALSE for lines and open custom paths; TRUE for presets and
 #                   closed paths; NA for groups and free text. Only an item
 #                   with closed FALSE, no fill and no text is written as a
@@ -133,7 +139,11 @@
 #                             "RRGGBB"), alpha (dbl 0-1, the colour's and the
 #                             element's opacity), size (dbl, px), font (chr, the face
 #                             the browser used, may be ""), family (chr, the
-#                             CSS font-family list)
+#                             CSS font-family list), spacing (dbl, px: the
+#                             change the browser made to each gap between
+#                             the row's characters to fit an SVG textLength,
+#                             negative when squeezed; 0 for none; the same on
+#                             all runs of a row)
 #                   row_boxes list parallel to `rows`: each row's box
 #                             c(x, y, w, h), px, where the browser drew it
 #                             (NA when the bridge gave none). Merging keeps
@@ -160,21 +170,26 @@
 #                             names (a centred paragraph off centre has an
 #                             inset on the side it leans away from). A text
 #                             is merged only when Word can set it in the
-#                             shape's text rectangle (fit_text()); one that
-#                             does not fit stays "free", drawn over the
-#                             shape in the same group, and the shape has
+#                             shape's text rectangle, or in the whole box of
+#                             a figure that becomes `freeform` (fit_text());
+#                             one that does not fit stays "free", drawn over
+#                             the shape in the same group, and the shape has
 #                             no text
 #                   wrap      lgl: TRUE for a merged text Word wraps at the
 #                             shape's text rectangle (the shape keeps its
 #                             size); FALSE for a free text and for a tight
 #                             one (merged into a full-width figure it is a
-#                             little wider than: Word widens the box to it)
+#                             little wider than: Word widens the box to it).
+#                             The emitter also writes a centred or right-
+#                             aligned free text wrapped, in a wider box about
+#                             the same centre or right edge (R/emit.R)
 #                   insets    numeric c(l, t, r, b), px, >= 0 (zeros unless
 #                             placement is "inset"); at most one of l, r and
 #                             one of t, b is non-zero. Measured from the
 #                             figure's text rectangle, as Word measures them:
 #                             for a roundRect, 0.293 r inside the box (r its
-#                             corner radius), not below zero
+#                             corner radius), not below zero; for a
+#                             `freeform` figure, from the box itself
 #                   box       numeric c(x, y, w, h), px: where the browser
 #                             drew the text
 #                   anchor    the bridge's anchor, "start" | "middle" | "end"
@@ -328,7 +343,7 @@ scene_unsupported <- function(prims) {
   prst = NA_character_, fill = NA_character_, stroke = NA_character_,
   fill_a = 0, stroke_a = 0, stroke_w = 0, head = "none", tail = "none",
   label = "", flip_h = FALSE, flip_v = FALSE, adj = list(numeric()),
-  path = list(NULL), closed = NA, dash = list(NULL), text = list(NULL),
+  path = list(NULL), freeform = FALSE, closed = NA, dash = list(NULL), text = list(NULL),
   head_len = NA_real_, head_w = NA_real_, tail_len = NA_real_, tail_w = NA_real_,
   fill_grad = list(NULL), stroke_grad = list(NULL), fill_pattern = NA_character_,
   href = NA_character_, png = list(NULL)
@@ -720,7 +735,7 @@ anchor_align <- function(anchor) {
   if (length(anchor) == 1L && anchor %in% names(aligns)) aligns[[anchor]] else "left"
 }
 
-text_runs <- function(runs) {
+text_runs <- function(runs, spacing = 0) {
   field <- function(name, default) {
     purrr::map(runs, function(r) r[[name]] %||% default)
   }
@@ -733,7 +748,8 @@ text_runs <- function(runs) {
     alpha = as.numeric(unlist(field("alpha", 1))),
     size = as.numeric(unlist(field("size", NA_real_))),
     font = as.character(unlist(field("font", ""))),
-    family = as.character(unlist(field("family", "")))
+    family = as.character(unlist(field("family", ""))),
+    spacing = rep(as.numeric(spacing), length.out = length(runs))
   ), nrow = length(runs))
 }
 
@@ -745,7 +761,7 @@ row_box <- function(r) {
 
 piece_text <- function(p) {
   bridge_rows <- p$rows %||% list()
-  rows <- purrr::map(bridge_rows, function(r) text_runs(r$runs %||% list()))
+  rows <- purrr::map(bridge_rows, function(r) text_runs(r$runs %||% list(), r$spacing %||% 0))
   label <- paste(purrr::map_chr(rows, function(r) paste(r$t, collapse = "")),
                  collapse = "\n")
   box <- as.numeric(unlist(p$bbox))
@@ -1198,15 +1214,24 @@ place_text <- function(text, sbox, across = NULL) {
 #'
 #' Word wraps a shape's text at the figure's text rectangle
 #' (figure_text_rect()), less the insets, and sizes a shape whose text does
-#' not wrap to the width of its text. So a text is:
-#'   - wrapped (`wrap` TRUE) when its widest row, times `slack`, fits the
-#'     rectangle less the insets. In a figure narrower than its box the text
-#'     must also be centred across, unless the figure says where its
-#'     rectangle lies (a roundRect: the insets are then written from it);
+#' not wrap to the width of its text. A centred row Word sets at the centre
+#' of its words, where the browser may have set it with its trailing space,
+#' so the emitter indents it (row_indents()) and the room a row needs is its
+#' width plus that shift. So a text is:
+#'   - wrapped (`wrap` TRUE) when its rows, times `slack`, fit the rectangle
+#'     less the insets. In a figure narrower than its box the text must also
+#'     be centred across, unless the figure says where its rectangle lies
+#'     (a roundRect: the insets are then written from it);
 #'   - tight (`wrap` FALSE: Word keeps the box as wide as the text) when the
 #'     rectangle is the whole box and its widest row, without the slack, is
 #'     at most tight_rel wider than the rectangle less the insets;
+#'   - wrapped in a `freeform` figure, for an ellipse, diamond, hexagon,
+#'     roundRect, parallelogram or trapezoid, when it does not fit the
+#'     rectangle but fits the whole box less the insets (measured from the
+#'     box itself): the figure is then written as custom geometry, whose text
+#'     rectangle is its box;
 #'   - otherwise NULL: it stays a text box of its own over the shape.
+#' @return list(text, freeform), or NULL.
 #' @noRd
 fit_text <- function(text, sbox, prst, adj, slack = .text_slack$measured) {
   rect <- figure_text_rect(prst, adj, sbox[[3]], sbox[[4]])
@@ -1215,23 +1240,80 @@ fit_text <- function(text, sbox, prst, adj, slack = .text_slack$measured) {
   if (is.na(share)) return(NULL)
   full <- share >= 1 - 1e-9
   across <- text$insets[c(1L, 3L)]
-  if (!full && is.na(offset) && any(across > 0)) return(NULL)
-  insets <- if (is.na(offset)) text$insets else pmax(0, text$insets - offset)
-  widest <- widest_row(text)
-  available <- share * sbox[[3]] - insets[[1]] - insets[[3]]
-  fits <- widest * slack <= available
-  if (!fits && !(full && widest <= .tolerance$tight_rel * available)) return(NULL)
-  text$insets <- insets
-  text$wrap <- fits
-  text
+  held <- function(text, freeform) list(text = text, freeform = freeform)
+  rect_known <- full || !is.na(offset) || !any(across > 0)
+  if (rect_known) {
+    gap <- if (is.na(offset)) 0 else offset
+    insets <- if (is.na(offset)) text$insets else pmax(0, text$insets - offset)
+    available <- share * sbox[[3]] - insets[[1]] - insets[[3]]
+    need <- text_need(text, body_span(sbox, insets, gap), slack)
+    fitted <- text
+    fitted$insets <- insets
+    if (need <= available) {
+      fitted$wrap <- TRUE
+      return(held(fitted, FALSE))
+    }
+    if (full && max(row_widths(text)) <= .tolerance$tight_rel * available) {
+      fitted$wrap <- FALSE
+      return(held(fitted, FALSE))
+    }
+  }
+  need <- text_need(text, body_span(sbox, text$insets, 0), slack)
+  if (prst %in% .freeform_presets && need <= sbox[[3]] - sum(across)) {
+    text$wrap <- TRUE
+    return(held(text, TRUE))
+  }
+  NULL
 }
 
-# The width (px) of a text's widest row; the whole text's when its rows'
-# boxes are not all known.
-widest_row <- function(text) {
-  w <- vapply(text$row_boxes %||% list(), function(b) b[[3]], numeric(1))
-  if (length(w) == 0L || length(w) != length(text$rows) || anyNA(w)) return(text$box[[3]])
-  max(w)
+# The presets that are written as custom geometry when their label does not
+# fit Word's text rectangle for them (dml_freeform_geom(), R/dml.R).
+.freeform_presets <- c("ellipse", "diamond", "hexagon", "roundRect", "parallelogram",
+                       "trapezoid")
+
+# The width (px) of each row of a text; the whole text's, as one, when its
+# rows' boxes are not all known.
+row_widths <- function(text) {
+  boxes <- text$row_boxes %||% list()
+  if (!rows_known(text)) return(text$box[[3]])
+  vapply(boxes, function(b) b[[3]], numeric(1))
+}
+
+# Whether every row of a text has a box.
+rows_known <- function(text) {
+  boxes <- text$row_boxes %||% list()
+  length(boxes) > 0L && length(boxes) == length(text$rows) &&
+    all(vapply(boxes, function(b) length(b) == 4L && !anyNA(b), logical(1)))
+}
+
+#' How far (px) the browser's row is from where Word would set it, per row:
+#' d = 2 x (the row's centre - the centre of the body Word centres it in), for
+#' a centred text whose row boxes are all known; 0 otherwise
+#'
+#' The browser centres a wrapped line together with its trailing space, Word
+#' the words alone.
+#' @param body_centre The across position of the body's centre, px.
+#' @noRd
+row_shifts <- function(text, body_centre) {
+  if (!identical(text$align, "center") || !rows_known(text)) {
+    return(rep(0, length(row_widths(text))))
+  }
+  vapply(text$row_boxes, function(b) 2 * (b[[1]] + b[[3]] / 2 - body_centre), numeric(1))
+}
+
+# The span c(left, right), across, that Word centres a text merged into box
+# `sbox` in: the box less `gap` (how far the figure's text rectangle lies
+# inside each side) and the written left and right insets (left, top, right,
+# bottom).
+body_span <- function(sbox, insets, gap = 0) {
+  c(sbox[[1]] + gap + insets[[1]], sbox[[1]] + sbox[[3]] - gap - insets[[3]])
+}
+
+# The room (px) Word needs across for a text whose body is `span`: the
+# largest, over its rows, of (width + |shift|) times the slack.
+text_need <- function(text, span, slack) {
+  shifts <- row_shifts(text, mean(span))
+  max((row_widths(text) + abs(shifts)) * slack)
 }
 
 # A single text's alignment: centred when it is; else by its anchor, except
@@ -1313,7 +1395,7 @@ pick_containers <- function(p, texts, shapes) {
 
 # Word users expect to click a box and edit its label, so a text that sits in
 # a shape becomes that shape's text body, when it fits the shape's text
-# rectangle (fit_text()). Several texts in one shape merge when they are the
+# rectangle, or the box of a figure written as custom geometry (fit_text()). Several texts in one shape merge when they are the
 # rows of one label (a class compartment's members); otherwise they all stay
 # text boxes.
 merge_texts <- function(p, slack = .text_slack$measured) {
@@ -1343,7 +1425,8 @@ merge_texts <- function(p, slack = .text_slack$measured) {
   if (!any(fits)) return(p)
   into <- into[fits]
   merged <- merged[fits]
-  p$text[into] <- placed[fits]
+  p$text[into] <- purrr::map(placed[fits], "text")
+  p$freeform[into] <- purrr::map_lgl(placed[fits], "freeform")
   p$label[into] <- purrr::map_chr(merged, function(ts) paste(p$label[ts], collapse = "\n"))
   # A linked text keeps its link in the shape that takes it.
   p$href[into] <- purrr::map2_chr(into, merged, function(s, ts) first_present(p$href[c(s, ts)]))

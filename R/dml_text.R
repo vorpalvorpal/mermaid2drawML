@@ -52,8 +52,10 @@ half_points <- function(size, scale, font_scale = 1) {
 #' properties, as the schema orders them; Word reads its w14:alpha as a
 #' transparency, so it is (1 - alpha) * 100000. The plain w:color stays for
 #' readers that know no w14.
+#' @param spacing The gap the browser added between the run's characters, in
+#'   twips (w:spacing); 0 writes none.
 #' @noRd
-run_xml <- function(t, bold, italic, underline, color, alpha, hp, font) {
+run_xml <- function(t, bold, italic, underline, color, alpha, hp, font, spacing = 0) {
   rpr <- c(
     if (!is.na(font) && nzchar(font)) {
       xml_tag("w:rFonts", "w:ascii" = font, "w:hAnsi" = font, "w:eastAsia" = font,
@@ -62,6 +64,7 @@ run_xml <- function(t, bold, italic, underline, color, alpha, hp, font) {
     if (bold) xml_tag("w:b"),
     if (italic) xml_tag("w:i"),
     if (!is.na(color)) xml_tag("w:color", "w:val" = color),
+    if (!is.na(spacing) && spacing != 0) xml_tag("w:spacing", "w:val" = spacing),
     # The browser kerns and Word does not unless told: unkerned, a label
     # comes out wider than it was measured and breaks. 2 half-points: kern
     # text of 1 pt and up, which is all of it.
@@ -100,22 +103,80 @@ field_link_runs <- function(runs_xml, url) {
   c(fld("begin"), instr, fld("separate"), runs_xml, fld("end"))
 }
 
+#' The twips of a row's `spacing` column (px per gap): all its runs, and
+#' 0 for a table without the column
+#' @noRd
+spacing_twips <- function(runs, style) {
+  px <- runs[["spacing"]] %||% rep(0, nrow(runs))
+  round(px * twips_per_px(style))
+}
+
+# Twips in a px of the diagram as written: 15 at natural size.
+twips_per_px <- function(style) style$scale / .emu_per_twip * style$font_scale
+
 #' One text row (a tibble of runs) as a paragraph
 #' @param style list(scale, font_scale, font_family): how text is sized and
 #'   which font overrides the bridge's.
 #' @param line_twips The row's exact line height in twips, NA for single
 #'   spacing.
+#' @param indent The paragraph's c(left, right) indent in twips.
 #' @param href A URL the row's runs link to as a field, or NULL.
 #' @noRd
-row_xml <- function(runs, line_twips, align, style, href = NULL) {
+row_xml <- function(runs, line_twips, indent, align, style, href = NULL) {
   hp <- half_points(runs$size, style$scale, style$font_scale)
   runs_xml <- purrr::pmap_chr(
     list(runs$t, runs$bold, runs$italic, runs$underline, runs$color,
-         runs$alpha %||% rep(1, nrow(runs)), hp, run_fonts(runs, style$font_family)),
+         runs$alpha %||% rep(1, nrow(runs)), hp, run_fonts(runs, style$font_family),
+         spacing_twips(runs, style)),
     run_xml
   )
   dml_paragraph(align, if (is.null(href)) runs_xml else field_link_runs(runs_xml, href),
-                line_twips = line_twips)
+                line_twips = line_twips, indent = indent)
+}
+
+# The least indent, in twips, that is written: Word and the browser place a
+# row to about this much.
+.min_indent_twips <- 10
+
+# Word pads an unwrapped text box by about 0.375 pt a side, in twips.
+.unwrapped_pad_twips <- 7.5
+
+#' The indents c(left, right) of each row of a text, twips, as a matrix with
+#' a row per paragraph
+#'
+#' A centred text whose row boxes are known is indented to where the browser
+#' drew each row (Mermaid wraps with `white-space: break-spaces`, so the
+#' browser centres a wrapped line with its trailing space and Word centres
+#' the words). In a wrapped body one side takes twice the row's offset from
+#' the body's centre; in an unwrapped one both sides take the row's distance
+#' from the body's edges, less Word's padding. A row with `spacing` also gets
+#' the room Word adds after its last character: on the right when squeezed,
+#' on the left when widened and centred. A side under .min_indent_twips is 0.
+#' @param body c(left, right), across, px: what Word centres the text in.
+#' @param wrapped Whether the body wraps (`wrap` "square").
+#' @noRd
+text_indents <- function(text, body, wrapped, style) {
+  n <- length(text$rows)
+  per_px <- twips_per_px(style)
+  centred <- identical(text$align, "center")
+  placed <- if (centred && rows_known(text)) {
+    boxes <- do.call(rbind, text$row_boxes)
+    left <- boxes[, 1]
+    right <- boxes[, 1] + boxes[, 3]
+    if (wrapped) {
+      d <- left + right - sum(body)
+      cbind(ifelse(d > 0, round(abs(d) * per_px), 0), ifelse(d < 0, round(abs(d) * per_px), 0))
+    } else {
+      pad <- .unwrapped_pad_twips
+      cbind(pmax(0, round((left - body[[1]]) * per_px - pad)),
+            pmax(0, round((body[[2]] - right) * per_px - pad)))
+    }
+  } else matrix(0, n, 2L)
+  v <- purrr::map_dbl(text$rows, function(r) spacing_twips(r, style)[1L] %||% 0)
+  v[is.na(v)] <- 0
+  total <- placed + cbind(if (centred) pmax(v, 0) else 0, pmax(-v, 0))
+  total[total < .min_indent_twips] <- 0
+  total
 }
 
 # Word's least exact line height, in twips.
@@ -144,12 +205,19 @@ row_pitches <- function(row_boxes, n, style) {
 }
 
 #' A scene text (see R/scene.R) as wps:txbx
+#' @param body c(left, right), across, px: what Word centres the text in
+#'   (text_indents()); NULL for the text's own box.
+#' @param wrapped Whether the text body wraps (`wrap` "square").
 #' @param href A URL every paragraph links to as a field, or NULL.
 #' @noRd
-dml_txbx <- function(text, style, href = NULL) {
+dml_txbx <- function(text, style, body = NULL, wrapped = FALSE, href = NULL) {
   pitch <- row_pitches(text$row_boxes, length(text$rows), style)
-  paras <- purrr::map2_chr(text$rows, pitch, row_xml, align = text$align, style = style,
-                           href = href)
+  body <- body %||% c(text$box[[1]], text$box[[1]] + text$box[[3]])
+  indents <- text_indents(text, body, wrapped, style)
+  paras <- purrr::pmap_chr(
+    list(text$rows, pitch, purrr::array_tree(indents, 1)), row_xml,
+    align = text$align, style = style, href = href
+  )
   xml_tag("wps:txbx", .children = xml_tag("w:txbxContent", .children = paras))
 }
 

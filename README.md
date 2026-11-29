@@ -147,9 +147,12 @@ complete. Either:
 - **Small arrowheads.** Word cannot draw a line end under 4 pt, so on a
   diagram scaled far down the arrowheads look large.
 - **Text wider than its shape's text area.** Word sets a shape's text in the
-  shape's text area, which for a circle, diamond or hexagon is narrower than
-  the shape. A label that does not fit it is a separate text box, grouped
-  with its shape.
+  shape's text area, which for a circle, diamond, hexagon, rounded
+  rectangle, parallelogram or trapezoid is narrower than the shape. A label
+  that fits the shape's box but not that area makes the figure a freeform
+  (the same outline, drawn as custom geometry) with the label inside. Only a
+  label wider than the figure is still a separate text box, grouped with its
+  shape.
 - **Links in PDF.** Shape links (`links = "shape"`) do not survive Word's
   export to PDF. Field links (`links = "field"`) do.
 - **A landscape diagram at the end of a document** is followed by an empty

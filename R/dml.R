@@ -129,6 +129,86 @@ dml_prst_geom <- function(prst, adj = numeric()) {
           .children = xml_tag("a:avLst", .children = unname(gds)))
 }
 
+# ---- a preset as custom geometry -----------------------------------------------
+#
+# A figure whose label fits its box but not Word's text rectangle for the
+# preset is written as custom geometry, whose text rectangle is the whole box.
+# Each entry holds the preset's own guides (its default adjust values `av`
+# and its guide formulas `gd`, as in presetShapeDefinitions.xml) and its path
+# as `ops`, so that the outline is the preset's point for point.
+
+path_move <- function(x, y) xml_tag("a:moveTo", .children = pt_ref(x, y))
+path_line <- function(x, y) xml_tag("a:lnTo", .children = pt_ref(x, y))
+path_arc <- function(wr, hr, st, sw) xml_tag("a:arcTo", wR = wr, hR = hr, stAng = st, swAng = sw)
+pt_ref <- function(x, y) xml_tag("a:pt", x = x, y = y)
+
+freeform_geoms <- function() list(
+  ellipse = list(
+    av = numeric(), gd = character(),
+    ops = c(path_move("l", "vc"), path_arc("wd2", "hd2", "cd2", "cd4"),
+            path_arc("wd2", "hd2", "3cd4", "cd4"), path_arc("wd2", "hd2", "0", "cd4"),
+            path_arc("wd2", "hd2", "cd4", "cd4"))
+  ),
+  diamond = list(
+    av = numeric(), gd = character(),
+    ops = c(path_move("l", "vc"), path_line("hc", "t"), path_line("r", "vc"),
+            path_line("hc", "b"))
+  ),
+  hexagon = list(
+    av = c(adj = 25000, vf = 115470),
+    gd = c(maxAdj = "*/ 50000 w ss", a = "pin 0 adj maxAdj", shd2 = "*/ hd2 vf 100000",
+           x1 = "*/ ss a 100000", x2 = "+- r 0 x1", dy1 = "sin shd2 3600000",
+           y1 = "+- vc 0 dy1", y2 = "+- vc dy1 0"),
+    ops = c(path_move("l", "vc"), path_line("x1", "y1"), path_line("x2", "y1"),
+            path_line("r", "vc"), path_line("x2", "y2"), path_line("x1", "y2"))
+  ),
+  roundRect = list(
+    av = c(adj = 16667),
+    gd = c(a = "pin 0 adj 50000", x1 = "*/ ss a 100000", x2 = "+- r 0 x1", y2 = "+- b 0 x1"),
+    ops = c(path_move("l", "x1"), path_arc("x1", "x1", "cd2", "cd4"), path_line("x2", "t"),
+            path_arc("x1", "x1", "3cd4", "cd4"), path_line("r", "y2"),
+            path_arc("x1", "x1", "0", "cd4"), path_line("x1", "b"),
+            path_arc("x1", "x1", "cd4", "cd4"))
+  ),
+  parallelogram = list(
+    av = c(adj = 25000),
+    gd = c(maxAdj = "*/ 100000 w ss", a = "pin 0 adj maxAdj", x2 = "*/ ss a 100000",
+           x5 = "+- r 0 x2"),
+    ops = c(path_move("l", "b"), path_line("x2", "t"), path_line("r", "t"),
+            path_line("x5", "b"))
+  ),
+  trapezoid = list(
+    av = c(adj = 25000),
+    gd = c(maxAdj = "*/ 50000 w ss", a = "pin 0 adj maxAdj", x2 = "*/ ss a 100000",
+           x3 = "+- r 0 x2"),
+    ops = c(path_move("l", "b"), path_line("x2", "t"), path_line("x3", "t"),
+            path_line("r", "b"))
+  )
+)
+
+#' A preset drawn as a:custGeom: its guides and outline written out, the
+#' text rectangle the whole box
+#'
+#' @param prst One of the names of .freeform_presets.
+#' @param adj The item's adjust values (a named numeric vector); the preset's
+#'   default for a guide it does not give.
+#' @noRd
+dml_freeform_geom <- function(prst, adj = numeric()) {
+  geom <- freeform_geoms()[[prst]]
+  av <- geom$av
+  av[intersect(names(av), names(adj))] <- adj[intersect(names(av), names(adj))]
+  guide <- function(fmla, name) xml_tag("a:gd", name = name, fmla = fmla)
+  xml_tag("a:custGeom", .children = c(
+    xml_tag("a:avLst", .children = purrr::imap_chr(as.list(av), function(v, nm) {
+      guide(paste("val", whole_number(v)), nm)
+    }) |> unname()),
+    xml_tag("a:gdLst", .children = purrr::imap_chr(as.list(geom$gd), guide) |> unname()),
+    xml_tag("a:ahLst"), xml_tag("a:cxnLst"),
+    xml_tag("a:rect", l = "l", t = "t", r = "r", b = "b"),
+    xml_tag("a:pathLst", .children = xml_tag("a:path", .children = c(geom$ops, "<a:close/>")))
+  ))
+}
+
 # A point list, vectorised over its coordinates.
 dml_pts <- function(x, y) sprintf("<a:pt x=\"%s\" y=\"%s\"/>", whole_number(x), whole_number(y))
 
@@ -394,14 +474,15 @@ dml_inline <- function(w, h, group, descr = "", title = NULL) {
 #' line spacing) from clipping a drawing or overflowing a label.
 #' @param line_twips NA for single spacing; else an exact line height in
 #'   twips (a text row's pitch).
+#' @param indent The c(left, right) indent in twips.
 #' @noRd
-dml_ppr <- function(align, indents = TRUE, line_twips = NA_real_) {
+dml_ppr <- function(align, indents = TRUE, line_twips = NA_real_, indent = c(0, 0)) {
   exact <- !is.na(line_twips)
   xml_tag("w:pPr", .children = c(
     xml_tag("w:spacing", "w:before" = 0, "w:after" = 0,
             "w:line" = if (exact) line_twips else 240,
             "w:lineRule" = if (exact) "exact" else "auto"),
-    if (indents) xml_tag("w:ind", "w:left" = 0, "w:right" = 0, "w:firstLine" = 0),
+    if (indents) xml_tag("w:ind", "w:left" = indent[[1]], "w:right" = indent[[2]], "w:firstLine" = 0),
     xml_tag("w:jc", "w:val" = align)
   ))
 }
@@ -410,8 +491,8 @@ dml_ppr <- function(align, indents = TRUE, line_twips = NA_real_) {
 #' on it (the holder paragraph is inserted into the document on its own)
 #' @noRd
 dml_paragraph <- function(align, content, indents = TRUE, namespaces = FALSE,
-                          line_twips = NA_real_) {
+                          line_twips = NA_real_, indent = c(0, 0)) {
   ns <- if (namespaces) as.list(.dml_namespaces) else list()
   rlang::exec(xml_tag, "w:p", !!!ns,
-              .children = c(dml_ppr(align, indents, line_twips), content))
+              .children = c(dml_ppr(align, indents, line_twips, indent), content))
 }

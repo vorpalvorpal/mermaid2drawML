@@ -472,11 +472,13 @@ test_that("flowchart-full: registered shapes get their Word presets", {
     v9 = "flowChartManualInput", v10 = "flowChartMultidocument"
   )
   # The labels of the circle n6 and the diamond n8 are wider than Word's text
-  # rectangle of their figure, and stacked documents have none (W2): those
-  # nodes are a group of their shape and the label's own text box.
-  free <- c("n6", "n8", "v10")
+  # rectangle of their figure but fit its box (X1): each is one freeform
+  # shape holding its label. Stacked documents have no text rectangle (W2):
+  # that node is a group of its shape and the label's own text box.
+  free <- "v10"
   for (id in names(expected)) {
     it <- item_named(items, node_name(id))
+    expect_equal(it$freeform, id %in% c("n6", "n8"), info = id)
     if (id %in% free) {
       expect_equal(it$kind, "group", info = id)
       expect_equal(nrow(texts_of(children_of(items, node_name(id)))), 1L, info = id)
@@ -669,12 +671,16 @@ test_that("circle, stadium and rounded nodes hold their own text (no overlay or 
   expect_identical(item_named(items, node_name("A"))$label, "Start here")
   expect_identical(item_named(items, node_name("D"))$label, "Rounded")
   # The circle's label is wider than Word's text rectangle of a circle
-  # (0.707 of its width, W2): an ellipse and a text box in the node's group.
-  kids <- children_of(items, node_name("C"))
-  expect_equal(shapes_of(kids)$prst, "ellipse")
-  expect_identical(texts_of(kids)$label, "Circle")
+  # (0.707 of its width, W2) but fits its box: one freeform ellipse holding it
+  # (X1), with no text box beside it.
+  circle <- one_item(items, node_name("C"))
+  expect_equal(circle$kind, "shape")
+  expect_equal(circle$prst, "ellipse")
+  expect_true(circle$freeform)
+  expect_identical(circle$label, "Circle")
+  expect_equal(nrow(children_of(items, node_name("C"))), 0L)
   expect_equal(nrow(named_with(items, "mermaid:label")), 0L)
-  expect_equal(sum(items$kind == "text"), 1L)
+  expect_equal(sum(items$kind == "text"), 0L)
 
   doc <- fixture_doc("base-segoe-stadium-bold-invisible")
   for (id in c("A", "D")) {

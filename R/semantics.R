@@ -281,6 +281,8 @@ outline_inset_adj <- function(shapes, box) {
 #' A node with a registered preset as ONE shape: the box of all its drawn
 #' prims, the fill of the largest filled one, the outline of the last stroked
 #' one, and all of the unit's text when it fits the figure's text rectangle
+#' (or, for a preset that can be custom geometry, the figure's whole box: the
+#' shape is then `freeform`, see fit_text())
 #'
 #' @param slack What the text's width is multiplied by for Word to set it
 #'   (see fit_text()).
@@ -315,10 +317,11 @@ registered_item <- function(pu, reg, hand_drawn, name, slack = .text_slack$measu
   if (length(adj) == 0L && !is.na(reg$adj_default)) adj <- c(adj = reg$adj_default)
 
   texts <- pu[pu$kind == "text", ]
-  text <- if (nrow(texts) > 0L) {
+  fitted <- if (nrow(texts) > 0L) {
     fit_text(place_text(combine_texts(texts$text), box), box, prst, adj, slack)
   }
-  held <- !is.null(text)
+  text <- fitted$text
+  held <- !is.null(fitted)
 
   paint <- paint_from(shapes, fill_from, stroke_from)
   if (hachure) paint[c("fill", "fill_a")] <- list(shapes$stroke[[1]], shapes$stroke_a[[1]])
@@ -331,7 +334,7 @@ registered_item <- function(pu, reg, hand_drawn, name, slack = .text_slack$measu
     fill_pattern = if (hachure) hatch_pattern(shapes$path[[1]]) else NA_character_,
     label = if (held) paste(texts$label, collapse = "\n") else "",
     flip_h = reg$flip_h, flip_v = reg$flip_v, adj = list(adj),
-    closed = TRUE,
+    closed = TRUE, freeform = isTRUE(fitted$freeform),
     text = list(text),
     href = first_present(pu$href),
     depth = 0L

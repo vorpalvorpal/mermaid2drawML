@@ -1,3 +1,26 @@
+# mermaid2drawml 0.3.1
+
+Text now sits where Mermaid drew it, with fewer separate text boxes.
+
+* A label that is too wide for Word's text area in a circle, diamond,
+  hexagon, rounded rectangle, parallelogram or trapezoid, but fits the
+  figure's box, now stays inside the figure. The figure is written as a
+  freeform with the same outline, so you can still click it and edit the
+  label. Only a label wider than the figure is a separate text box.
+
+* Lines of a centred label are indented to where the browser drew them.
+  Mermaid wraps a long label with a trailing space that the browser centres
+  and Word does not, which left wrapped lines slightly off centre.
+
+* Centred and right-aligned text boxes keep their place when Word sets the
+  text wider than the browser measured it (a replaced font, or C4 labels):
+  the box is written wider, about the same centre or right edge, instead of
+  letting the text drift to the right.
+
+* Text squeezed or stretched by Mermaid to a fixed length, such as the C4
+  `<<person>>` labels, is written with the same letter spacing, so it is as
+  wide as in the browser.
+
 # mermaid2drawml 0.3.0
 
 After upgrading, run `setup_mermaid2drawml()` again. It installs the icon
