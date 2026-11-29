@@ -74,7 +74,8 @@
 //               geom: rect {x, y, w, h, rx, ry} | ellipse {cx, cy, rx, ry} |
 //                     line {x1, y1, x2, y2} | poly {points, closed} | path {d},
 //               fill "#RRGGBB" | null, fill_a, fill_approx (paint server),
-//               fill_grad?, stroke, stroke_a, stroke_approx (paint server),
+//               fill_grad?, fill_rule ("nonzero" | "evenodd", the computed
+//               fill-rule; only on a prim with a fill), stroke, stroke_a, stroke_approx (paint server),
 //               stroke_grad?, stroke_w (root units), dash [..] | null (dash,
 //               gap, dash, gap, ... in root units), cap ("butt" | "round" |
 //               "square", the computed stroke-linecap), join ("miter" |
@@ -109,7 +110,12 @@
 //   text        html (foreignObject or SVG <text>), anchor ("start" |
 //               "middle" | "end"), rot (degrees, clockwise), bbox, rows
 //               [{ bbox, runs: [{ t, bold, italic, underline, color, alpha,
-//               size, family, font }], spacing? }]. spacing is px per gap
+//               size, family, font, spacing? }], spacing? }]. A run's spacing
+//               is on a run of one space that stands for a gap the browser
+//               left between two words, wider than the font's space by more
+//               than 1 px (an icon between words): the px the gap exceeds
+//               the space by; the words either side are runs of their own.
+//               A row's spacing is px per gap
 //               between the row's characters, negative when squeezed, for an
 //               SVG text whose textLength makes the browser change the gaps
 //               (lengthAdjust "spacing", the default): (drawn length -
@@ -689,6 +695,7 @@ async function pageMain({ code, config, svgId, zen, packs, tidy, wantSvg }) {
       ...head(kind, tag, el, ctx, boxThrough(m, bb)),
       m: roundM(m), geom,
       fill: fill.colour, fill_a: fill.a, fill_approx: fill.approx, ...gradField('fill_grad', fill),
+      ...(fill.colour ? { fill_rule: cs.fillRule === 'evenodd' ? 'evenodd' : 'nonzero' } : {}),
       stroke: stroke.colour, stroke_a: stroke.a, stroke_approx: stroke.approx, ...gradField('stroke_grad', stroke),
       stroke_w: stroke.colour ? r3(width * scale) : 0,
       dash: stroke.colour ? parseDash(cs.strokeDasharray, scale) : null,
@@ -738,7 +745,20 @@ async function pageMain({ code, config, svgId, zen, packs, tidy, wantSvg }) {
   const sameStyle = (a, b) => ['bold', 'italic', 'underline', 'color', 'alpha', 'size', 'family', 'font'].every((k) => a[k] === b[k]);
   const PRESERVE = /^(pre|pre-wrap|break-spaces)$/;
 
-  // Words of a text container: { t, style, box (in the container's local frame), space, ltr }.
+  // The advance (local px) of a space in the font a computed style names,
+  // measured once per font.
+  const spaceAdvances = new Map();
+  const measureContext = document.createElement('canvas').getContext('2d');
+  const spaceAdvance = (cs) => {
+    const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    if (!spaceAdvances.has(font)) {
+      measureContext.font = font;
+      spaceAdvances.set(font, measureContext.measureText(' ').width);
+    }
+    return spaceAdvances.get(font);
+  };
+
+  // Words of a text container: { t, style, box (in the container's local frame), space, ltr, advance (of a space) }.
   const wordsOf = (el, tc, toLocal) => {
     const nodes = textNodesIn(el, tc.html ? HTML_TEXT_SKIP : SVG_TEXT_SKIP, tc.html);
     const offsets = nodes.reduce((acc, n) => [...acc, acc[acc.length - 1] + itemText(n).length], [0]);
@@ -768,7 +788,8 @@ async function pageMain({ code, config, svgId, zen, packs, tidy, wantSvg }) {
       const style = styleOf(parent, tc);
       const ltr = pcs.direction === 'ltr';
       // At g (an index into node.data) is the word's text; whitespace before it in the source?
-      const word = (t, box, g) => ({ t, style, box, ltr, src: parent, space: offsets[k] + g > 0 && /\s/.test(full[offsets[k] + g - 1]) });
+      const advance = spaceAdvance(pcs);
+      const word = (t, box, g) => ({ t, style, box, ltr, src: parent, advance, space: offsets[k] + g > 0 && /\s/.test(full[offsets[k] + g - 1]) });
       if (!PRESERVE.test(pcs.whiteSpace)) {
         return [...node.data.matchAll(/\S+/g)].flatMap((mt) => {
           const rects = rectsOf(node, mt.index, mt.index + mt[0].length);
@@ -813,9 +834,20 @@ async function pageMain({ code, config, svgId, zen, packs, tidy, wantSvg }) {
     .map((r) => (r.words.every((w) => w.ltr) ? { ...r, words: [...r.words].sort((a, b) => a.box[0] - b.box[0]) } : r));
   // A space separates words with source whitespace between them, or a visible gap.
   const needsSpace = (prev, w) => w.space || w.box[0] - (prev.box[0] + prev.box[2]) > 0.25 * w.style.size;
-  const mergeRuns = (words) => words.reduce((runs, w, k) => {
+  // How far (root px) the gap between two neighbouring words exceeds a space
+  // by, when it exceeds it by more than 1 px (an icon sits in it); else 0.
+  const GAP_MIN = 1;
+  const extraGap = (prev, w, scale) => {
+    if (!prev || prev.math !== undefined || w.math !== undefined || !prev.ltr || !w.ltr) return 0;
+    const extra = w.box[0] - (prev.box[0] + prev.box[2]) - Math.max(prev.advance, w.advance);
+    return extra > GAP_MIN ? r3(extra * scale) : 0;
+  };
+  const mergeRuns = (words, scale) => words.reduce((runs, w, k) => {
     const last = runs[runs.length - 1];
-    const sep = k > 0 && needsSpace(words[k - 1], w) ? ' ' : '';
+    const gap = k > 0 ? extraGap(words[k - 1], w, scale) : 0;
+    const sep = k > 0 && !gap && needsSpace(words[k - 1], w) ? ' ' : '';
+    // A wide gap is a run of one space of its own, between runs of their own.
+    if (gap) return [...runs, { t: ' ', ...words[k - 1].style, spacing: gap }, { t: w.t, ...w.style, ...(w.math !== undefined ? { math: w.math } : {}) }];
     // A formula is a run of its own; the space after one goes with the next text.
     if (w.math !== undefined) {
       const before = last && sep && last.math === undefined ? [...runs.slice(0, -1), { ...last, t: last.t + sep }] : runs;
@@ -873,7 +905,7 @@ async function pageMain({ code, config, svgId, zen, packs, tidy, wantSvg }) {
       rot,
       rows: local.map((r) => {
         const spacing = squeezeOf(r.words, tc);
-        return { bbox: roundBox(placeBox(frame, r.box)), runs: mergeRuns(r.words), ...(spacing === null ? {} : { spacing }) };
+        return { bbox: roundBox(placeBox(frame, r.box)), runs: mergeRuns(r.words, tc.scale), ...(spacing === null ? {} : { spacing }) };
       }),
     }];
   };

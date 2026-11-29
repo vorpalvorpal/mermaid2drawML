@@ -87,7 +87,7 @@ test_that("an empty or zero-size diagram still yields a valid w:p", {
   doc <- dml_doc(res$xml)
   expect_equal(xml2::xml_name(xml2::xml_root(doc), ns = dml_ns), "w:p")
   expect_equal(xattr(doc_pr(doc), "id"), "5")
-  expect_equal(res$next_id, 6L)
+  expect_equal(res$next_id, 7L)  # the invisible frame takes id 6
 
   res0 <- build_diagram_xml(generic_render(list(), viewBox = c(0, 0, 0, 0)))
   doc0 <- dml_doc(res0$xml)

@@ -61,6 +61,53 @@ with an error until the installed Node.js packages match the pinned ones.
   `<<person>>` labels, is written with the same letter spacing, so it is as
   wide as in the browser.
 
+* ZenUML frames keep their colours: the dark outline and the white box a pixel
+  inside it are two shapes, not one dark shape that hid everything on it.
+
+* A label is no longer hidden under a bar or a point drawn over its shape (a
+  Gantt label under its task bar or milestone, a quadrant chart's point over
+  its label). Such a label is its own text box, drawn on top.
+
+* The arrow on a sequence diagram's `control` participant is drawn: a marker
+  on a line of no length, or turned by a fixed angle, is now drawn as shapes
+  instead of a Word line end that could not show it.
+
+* Kanban cards (and any nodes) that share an id each keep their own column
+  rather than all taking the first card's.
+
+* The gap Mermaid leaves for an inline icon in a label (`A fa:fa-camera-retro
+  perhaps?`) is kept, so the icon no longer sits on the word before it.
+
+* Subroutines in block diagrams, cylinders in sequence diagrams and other
+  outlines that cross themselves are filled whole. Word fills one outline by
+  the even-odd rule and left the doubly covered parts empty; such a shape is
+  now written as one outline per loop.
+
+* Three figures are no longer Word presets, because the preset is a different
+  or mis-sized figure: the lightning bolt (mirrored), the horizontal cylinder
+  (a cap a third of the width that runs through the label) and stacked
+  documents (back sheets offset so far that the label meets the front sheet's
+  edge). They are drawn from Mermaid's outline. A subroutine, stored data or
+  display figure keeps its preset only when its label fits the text area
+  between the preset's fixed inner lines, and is otherwise drawn from the
+  outline too.
+
+* The lined cylinder keeps its second line, and cylinder labels sit where
+  Mermaid put them (they were about 9 px too high), with the cap as deep as
+  Mermaid's.
+
+* A label 3 or 4 px off the centre of a full-width shape (a lined rectangle's
+  label beside its line) is no longer taken as centred.
+
+* A note or card of several lines that share a left (or right) edge is left-
+  (or right-) aligned in Word, as in Mermaid, instead of centred.
+
+* Titles, tight labels and about fifty whole drawings that Word displaced by
+  Mermaid's padding (a timeline's title lay on its first boxes) are in place.
+  Every drawing now begins with an invisible rectangle named `mermaid:frame`
+  as large as the drawing, which fixes this; it takes one shape id, so the
+  `next_id` of a diagram is one higher. Leave it where it is.
+
 # mermaid2drawml 0.3.0
 
 After upgrading, run `setup_mermaid2drawml()` again. It installs the icon

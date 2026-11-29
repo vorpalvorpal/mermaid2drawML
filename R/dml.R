@@ -223,7 +223,9 @@ dml_pts <- function(x, y) sprintf("<a:pt x=\"%s\" y=\"%s\"/>", whole_number(x), 
 #' @param split TRUE writes each sub-path (each run from a moveTo) as an
 #'   a:path of its own. Word puts a line end on every sub-path of one
 #'   a:path, but only on the first path's start and the last path's end of
-#'   several; a filled shape keeps one a:path, so that its holes stay holes.
+#'   several; a filled shape keeps one a:path, so that its holes stay holes,
+#'   unless it is filled by the non-zero rule and has no hole (see
+#'   fills_by_sub_path(), R/emit.R).
 #' @noRd
 dml_cust_geom <- function(path, w, h, split = FALSE) {
   parts <- if (split) subpaths(path) else list(path)
@@ -441,13 +443,27 @@ dml_grp <- function(name, x, y, w, h, children) {
 }
 
 #' The root group (wpg:wgp, no cNvPr) of size w x h EMU
+#'
+#' Its first child is an invisible rectangle (`mermaid:frame`) over the whole
+#' child space. Word places a text body that does not wrap, and sometimes a
+#' whole drawing, from the union of the group's children rather than from the
+#' group's declared child space; with a child that covers the child space the
+#' two are one, so that nothing is displaced by the diagram's padding.
 #' @noRd
 dml_root_group <- function(w, h, children) {
   xml_tag("wpg:wgp", .children = c(
     xml_tag("wpg:cNvGrpSpPr"),
     xml_tag("wpg:grpSpPr", .children = dml_xfrm(0, 0, w, h, child = TRUE)),
+    dml_frame(w, h),
     children
   ))
+}
+
+# The frame: a rectangle w x h EMU at the child space's origin, with no fill,
+# no line and no text.
+dml_frame <- function(w, h) {
+  dml_wsp("mermaid:frame", "shape",
+          c(dml_xfrm(0, 0, w, h), dml_prst_geom("rect"), dml_fill(NA_character_), dml_ln(0, NULL)))
 }
 
 # ---- the in-line drawing and its paragraph -------------------------------------

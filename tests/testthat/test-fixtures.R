@@ -470,21 +470,14 @@ test_that("flowchart-full: registered shapes get their Word presets", {
     n5 = "can", n6 = "ellipse", n8 = "diamond", n9 = "hexagon",
     n10 = "parallelogram", n11 = "parallelogram", n12 = "trapezoid",
     v2 = "flowChartDocument", v4 = "can", v6 = "parallelogram",
-    v9 = "flowChartManualInput", v10 = "flowChartMultidocument"
+    v9 = "flowChartManualInput"
   )
   # The labels of the circle n6 and the diamond n8 are wider than Word's text
   # rectangle of their figure but fit its box (X1): each is one freeform
-  # shape holding its label. Stacked documents have no text rectangle (W2):
-  # that node is a group of its shape and the label's own text box.
-  free <- "v10"
+  # shape holding its label.
   for (id in names(expected)) {
     it <- item_named(items, node_name(id))
     expect_equal(it$freeform, id %in% c("n6", "n8"), info = id)
-    if (id %in% free) {
-      expect_equal(it$kind, "group", info = id)
-      expect_equal(nrow(texts_of(children_of(items, node_name(id)))), 1L, info = id)
-      it <- shapes_of(children_of(items, node_name(id)))
-    }
     expect_equal(it$kind, "shape", info = id)
     expect_equal(it$prst, expected[[id]], info = id)
   }
@@ -492,18 +485,25 @@ test_that("flowchart-full: registered shapes get their Word presets", {
 
 test_that("flowchart-full: registered nodes drawn with several paths are one shape with their text", {
   items <- fixture_scene("flowchart-full")$items
-  # stadium n3 (two paths), document v2 (two), stacked documents v10 (four)
+  # stadium n3 (two paths), document v2 (two)
   for (id in c("n3", "v2")) {
     it <- one_item(items, node_name(id))
     expect_equal(it$kind, "shape", info = id)
     expect_equal(nrow(children_of(items, node_name(id))), 0L, info = id)
   }
   expect_identical(item_named(items, node_name("n3"))$label, "Stadium")
-  # Stacked documents have no text rectangle Word centres (W2): one shape,
-  # and the label a text box of its own beside it in the node's group.
+})
+
+test_that("flowchart-full: stacked documents are drawn from their outline (S7)", {
+  items <- fixture_scene("flowchart-full")$items
+  # Word's preset puts the back sheets too far out for the label (S7): the
+  # node is a group of the back sheets and the front sheet, which holds the
+  # label; both are custom geometry.
   kids <- children_of(items, node_name("v10"))
-  expect_equal(nrow(shapes_of(kids)), 1L)
-  expect_identical(texts_of(kids)$label, "Docs")
+  expect_equal(nrow(shapes_of(kids)), 2L)
+  expect_true(all(is.na(kids$prst)))
+  expect_equal(nrow(texts_of(kids)), 0L)
+  expect_identical(sum(kids$label == "Docs"), 1L)
 })
 
 test_that("flowchart-full: shapes with no true Word preset are drawn from their outlines", {

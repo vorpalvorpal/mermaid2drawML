@@ -146,10 +146,10 @@ test_that("a picture's id is one of the drawing's ids, and next_id follows them 
                            prim_image(60, 0, 30, 30, png = png_1x1_uri())))
   res <- build_diagram_xml(r, start_id = 7L)
   ids <- all_ids(dml_doc(res$xml))
-  expect_length(ids, 3L)
+  expect_length(ids, 4L)  # the drawing, the invisible frame, the rect, the picture
   expect_false(anyDuplicated(ids) > 0L)
-  expect_equal(sort(ids), 7:9)
-  expect_equal(res$next_id, 10L)
+  expect_equal(sort(ids), 7:10)
+  expect_equal(res$next_id, 11L)
 })
 
 test_that("a picture keeps its place in paint order", {
@@ -160,7 +160,7 @@ test_that("a picture keeps its place in paint order", {
   members <- xml2::xml_children(root_group(doc))
   members <- members[xml2::xml_name(members) %in% c("wsp", "grpSp", "pic")]
   expect_equal(purrr::map_chr(as.list(members), shape_name),
-               c("mermaid:shape:under", "mermaid:image:pic", "mermaid:shape:over"))
+               c("mermaid:frame", "mermaid:shape:under", "mermaid:image:pic", "mermaid:shape:over"))
 })
 
 test_that("a rotated image is a rotated picture", {

@@ -225,9 +225,11 @@ math_para_xml <- function(omath, align) {
 #' browser centres a wrapped line with its trailing space and Word centres
 #' the words). In a wrapped body one side takes twice the row's offset from
 #' the body's centre; in an unwrapped one both sides take the row's distance
-#' from the body's edges, less Word's padding. A row with `spacing` also gets
-#' the room Word adds after its last character: on the right when squeezed,
-#' on the left when widened and centred. A side under .min_indent_twips is 0.
+#' from the body's edges, less Word's padding. A row also gets the room Word
+#' adds after its last character, which is the spacing of its LAST run (a
+#' widened space inside a row, or a spacing on its first run, moves nothing
+#' at the row's end): on the right when squeezed, on the left when widened
+#' and centred. A side under .min_indent_twips is 0.
 #' @param body c(left, right), across, px: what Word centres the text in.
 #' @param wrapped Whether the body wraps (`wrap` "square").
 #' @noRd
@@ -248,7 +250,10 @@ text_indents <- function(text, body, wrapped, style) {
             pmax(0, round((body[[2]] - right) * per_px - pad)))
     }
   } else matrix(0, n, 2L)
-  v <- purrr::map_dbl(seq_len(n), function(i) spacing_twips(text$rows[[i]], row_width(text, i), style)[1L] %||% 0)
+  v <- purrr::map_dbl(seq_len(n), function(i) {
+    last <- utils::tail(spacing_twips(text$rows[[i]], row_width(text, i), style), 1L)
+    if (length(last) == 0L) 0 else last
+  })
   v[is.na(v)] <- 0
   total <- placed + cbind(if (centred) pmax(v, 0) else 0, pmax(-v, 0))
   total[total < .min_indent_twips] <- 0

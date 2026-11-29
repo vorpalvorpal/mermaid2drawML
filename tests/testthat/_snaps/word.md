@@ -5,7 +5,7 @@
     Output
       <mermaid_word_diagram>: flowchart-v2
       Shapes: 10
-      Shape ids: 5 to 15
+      Shape ids: 5 to 16
       Orientation: portrait
 
 # print() with custom margins
@@ -15,7 +15,7 @@
     Output
       <mermaid_word_diagram>: flowchart-v2
       Shapes: 10
-      Shape ids: 1 to 11
+      Shape ids: 1 to 12
       Orientation: portrait
       Margins (in): top 0.5, bottom 1, left 0.75, right 1
 

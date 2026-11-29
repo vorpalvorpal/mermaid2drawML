@@ -378,20 +378,32 @@ registered_for <- function(u, pu) {
   if (!is.null(reg) && any(outline_pieces(pu))) reg
 }
 
+# The registered shape a unit becomes: list(shape, free, extra) of
+# registered_item(), or NULL when the unit has none or its figure is kept
+# only when the label fits and it does not.
+registered_made <- function(u, pu, ctx, name) {
+  reg <- registered_for(u, pu)
+  if (!is.null(reg)) registered_item(pu, reg, u$hand_drawn, name, ctx$slack)
+}
+
 # The texts a registered shape could not hold, each an entry of its own.
 free_text_entries <- function(free) vctrs::vec_chop(to_items(free))
 
 unit_blocks_node <- function(u, pu, ctx) {
-  reg <- registered_for(u, pu)
-  items <- if (!is.null(reg)) {
-    made <- registered_item(pu, reg, u$hand_drawn, u$name, ctx$slack)
+  made <- registered_made(u, pu, ctx, u$name)
+  items <- if (!is.null(made)) {
     # A text the shape could not hold is drawn over it, in the node's group,
-    # and the group takes the node's name; the shape is then named as any
+    # and the group takes the node's name; so does a line that belongs with
+    # the shape (a lined cylinder's arc). The shape is then named as any
     # piece of a unit's group is.
     shape <- made$shape
-    if (nrow(made$free) > 0L) shape$name <- generic_names(pu[outline_pieces(pu), ][1L, ])
-    lead <- c(list(shape), free_text_entries(made$free))
-    lead_pos <- c(min(pu$pos[!drawn_apart(pu)]), made$free$pos)
+    extra <- if (!is.null(made$extra)) list(made$extra)
+    if (nrow(made$free) > 0L || length(extra) > 0L) {
+      shape$name <- generic_names(pu[outline_pieces(pu), ][1L, ])
+    }
+    lead <- c(list(shape), extra, free_text_entries(made$free))
+    lead_pos <- c(min(pu$pos[!drawn_apart(pu)]), rep(min(pu$pos[!drawn_apart(pu)]), length(extra)),
+                  made$free$pos)
     name_unit(unit_items(pu, ctx, lead = lead, lead_pos = lead_pos), u$name)
   } else {
     name_unit(unit_items(fold_pieces(pu, ctx$slack), ctx), u$name)
@@ -403,10 +415,9 @@ unit_blocks_node <- function(u, pu, ctx) {
 # title with no rect behind it, a state's inner box) take their paint order
 # among the subgraph's members.
 unit_blocks_subgraph <- function(u, pu, ctx) {
-  reg <- registered_for(u, pu)
   bg_name <- mermaid_name("subgraph_bg", u$id)
-  if (!is.null(reg)) {
-    made <- registered_item(pu, reg, u$hand_drawn, bg_name, ctx$slack)
+  made <- registered_made(u, pu, ctx, bg_name)
+  if (!is.null(made)) {
     bg <- made$shape
     rest <- purrr::list_rbind(list(
       loose_blocks(pu[drawn_apart(pu), ], ctx, member_of = u$id),

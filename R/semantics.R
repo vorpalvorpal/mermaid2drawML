@@ -12,28 +12,46 @@
 # Word wraps a shape's text at the preset's text rectangle, not at its box.
 # Each function below gives, for a preset with adjust values `adj` (named,
 # DrawingML units; numeric(0) for the preset's defaults) drawn w x h, its
-# text rectangle as c(share, offset): `share`, the rectangle's width as a
-# share of w, centred; `offset`, how far (px) the rectangle lies inside each
-# side of the box when a text may be inset within it, NA when it may not
-# (Word measures insets from the rectangle, which for most narrow figures is
-# not where the drawing measured them). share NA: the rectangle is off
-# centre, and no text is put in the shape. From the presets' definitions
+# text rectangle as c(share, offset, top, bottom): `share`, the rectangle's
+# width as a share of w, centred; `offset`, how far (px) the rectangle lies
+# inside each side of the box when a text may be inset within it, NA when it
+# may not (Word measures insets from the rectangle, which for most narrow
+# figures is not where the drawing measured them); `top` and `bottom`, how
+# far the rectangle lies below the box's top and above its bottom, NA when
+# it runs the box's whole height (a cylinder's does not, and its insets are
+# measured from it). share NA: the rectangle is off centre, and no text is
+# put in the shape. From the presets' definitions
 # (presetShapeDefinitions.xml). The slanted figures' rectangles come out
 # about 2 % narrower in Word than their formulas give (.slant_share).
 
 # The adjust value `adj`, or the preset's default.
 adj_or <- function(adj, default) if ("adj" %in% names(adj)) adj[["adj"]] else default
 
-text_rect_full <- function(adj, w, h) c(share = 1, offset = 0)
-text_rect_none <- function(adj, w, h) c(share = NA_real_, offset = NA_real_)
-text_rect_fixed <- function(share) function(adj, w, h) c(share = share, offset = NA_real_)
+text_rect <- function(share, offset, top = NA_real_, bottom = NA_real_) {
+  c(share = share, offset = offset, top = top, bottom = bottom)
+}
+text_rect_full <- function(adj, w, h) text_rect(1, 0)
+text_rect_none <- function(adj, w, h) text_rect(NA_real_, NA_real_)
+text_rect_fixed <- function(share) function(adj, w, h) text_rect(share, NA_real_)
+
+# A cylinder (can): from twice the cap's depth below the top to the cap's
+# depth above the bottom, the cap's depth being y1 = min(w, h) adj / 200000
+# (confirmed in Word).
+text_rect_can <- function(adj, w, h) {
+  y1 <- min(w, h) * adj_or(adj, 25000) / 200000
+  text_rect(1, 0, 2 * y1, y1)
+}
+
+# A lined cylinder (flowChartMagneticDisk): from a third of the height to a
+# sixth above the bottom.
+text_rect_disk <- function(adj, w, h) text_rect(1, 0, h / 3, h / 6)
 
 # The corner radius of a roundRect, px.
 round_rect_radius <- function(adj, w, h) adj_or(adj, 16667) / 100000 * min(w, h)
 
 text_rect_round <- function(adj, w, h) {
   r <- round_rect_radius(adj, w, h)
-  c(share = 1 - 0.586 * r / w, offset = 0.293 * r)
+  text_rect(1 - 0.586 * r / w, 0.293 * r)
 }
 
 .slant_share <- 0.98
@@ -42,19 +60,19 @@ text_rect_hexagon <- function(adj, w, h) {
   m <- 50000 * w / min(w, h)
   a <- min(adj_or(adj, 25000), m)
   q <- if (a <= m / 2) 2 + 4 * a / m else 4 + 6 * (a - m / 2) / m
-  c(share = .slant_share * (1 - q / 12), offset = NA_real_)
+  text_rect(.slant_share * (1 - q / 12), NA_real_)
 }
 
 text_rect_parallelogram <- function(adj, w, h) {
   m <- 100000 * w / min(w, h)
   a <- min(adj_or(adj, 25000), m)
-  c(share = .slant_share * (1 - (1 + 5 * a / m) / 6), offset = NA_real_)
+  text_rect(.slant_share * (1 - (1 + 5 * a / m) / 6), NA_real_)
 }
 
 text_rect_trapezoid <- function(adj, w, h) {
   m <- 50000 * w / min(w, h)
   a <- min(adj_or(adj, 25000), m)
-  c(share = .slant_share * (1 - (2 / 3) * a / m), offset = NA_real_)
+  text_rect(.slant_share * (1 - (2 / 3) * a / m), NA_real_)
 }
 
 # ---- the shape registry ------------------------------------------------------
@@ -65,50 +83,54 @@ text_rect_trapezoid <- function(adj, w, h) {
 # shape definitions in mermaid/dist). Shapes Word has no true preset for are
 # left out, so they are drawn from their real outline. No figure is flipped
 # vertically: Word would turn its text upside down. `text_rect` is the
-# figure's text rectangle (above).
+# figure's text rectangle (above). `fits_only`: Word fixes where the figure's
+# inner lines and curves lie, so a label wider than its text rectangle is
+# crossed by them; such a node keeps its preset only when its text fits the
+# rectangle, and is otherwise drawn from its real outline. Left out because
+# the preset is a different or misfitted figure: lightningBolt (mirrored),
+# flowChartMagneticDrum (its cap is a third of the width and runs through the
+# label) and flowChartMultidocument (its back sheets lie so far out that the
+# label meets the front sheet's edge).
 .registry_figures <- tibble::tribble(
-  ~prst,                         ~flip_h, ~adj,    ~adj_default, ~text_rect,               ~shapes,
+  ~prst,                         ~flip_h, ~adj,    ~adj_default, ~text_rect,               ~fits_only, ~shapes,
   # rectangles
-  "rect",                        FALSE,   "none",  NA,    text_rect_full,          c("squareRect", "rect", "proc", "process", "rectangle", "text",
+  "rect",                        FALSE,   "none",  NA,  text_rect_full,          FALSE,  c("squareRect", "rect", "proc", "process", "rectangle", "text",
                                                                                      "fork", "join", "forkJoin"),
-  "roundRect",                   FALSE,   "round", NA,    text_rect_round,         c("roundedRect", "rounded", "event"),
-  "roundRect",                   FALSE,   "round", 50000, text_rect_round,         c("stadium", "terminal", "pill"),
-  "snip1Rect",                   TRUE,    "none",  NA,    text_rect_none,          c("notch-rect", "card", "notched-rectangle"),
+  "roundRect",                   FALSE,   "round", NA,  text_rect_round,         FALSE,  c("roundedRect", "rounded", "event"),
+  "roundRect",                   FALSE,   "round", 50000, text_rect_round,         FALSE,  c("stadium", "terminal", "pill"),
+  "snip1Rect",                   TRUE,    "none",  NA,  text_rect_none,          FALSE,  c("notch-rect", "card", "notched-rectangle"),
   # circles and ellipses
-  "ellipse",                     FALSE,   "none",  NA,    text_rect_fixed(0.707),  c("circle", "circ", "ellipse", "sm-circ", "start",
+  "ellipse",                     FALSE,   "none",  NA,  text_rect_fixed(0.707),  FALSE,  c("circle", "circ", "ellipse", "sm-circ", "start",
                                                                                      "small-circle", "stateStart", "f-circ", "junction",
                                                                                      "filled-circle"),
-  "flowChartSummingJunction",    FALSE,   "none",  NA,    text_rect_fixed(0.707),  c("cross-circ", "summary", "crossed-circle"),
+  "flowChartSummingJunction",    FALSE,   "none",  NA,  text_rect_fixed(0.707),  FALSE,  c("cross-circ", "summary", "crossed-circle"),
   # polygons; "choice" is the state diagram's choice pseudo-state
-  "diamond",                     FALSE,   "none",  NA,    text_rect_fixed(0.5),    c("diamond", "choice", "diam", "decision", "question"),
-  "hexagon",                     FALSE,   "hex",   NA,    text_rect_hexagon,       c("hexagon", "hex", "prepare"),
-  "parallelogram",               FALSE,   "slant", NA,    text_rect_parallelogram, c("lean_right", "lean-r", "lean-right", "in-out"),
-  "parallelogram",               TRUE,    "slant", NA,    text_rect_parallelogram, c("lean_left", "lean-l", "lean-left", "out-in"),
-  "trapezoid",                   FALSE,   "slant", NA,    text_rect_trapezoid,     c("trapezoid", "trap-b", "priority", "trapezoid-bottom"),
-  "flowChartExtract",            FALSE,   "none",  NA,    text_rect_fixed(0.5),    c("tri", "extract", "triangle"),
-  "flowChartMerge",              FALSE,   "none",  NA,    text_rect_fixed(0.5),    c("flip-tri", "manual-file", "flipped-triangle"),
-  "flowChartCollate",            FALSE,   "none",  NA,    text_rect_fixed(0.5),    c("hourglass", "collate"),
-  "flowChartManualInput",        FALSE,   "none",  NA,    text_rect_full,          c("sl-rect", "manual-input", "sloped-rectangle"),
+  "diamond",                     FALSE,   "none",  NA,  text_rect_fixed(0.5),    FALSE,  c("diamond", "choice", "diam", "decision", "question"),
+  "hexagon",                     FALSE,   "hex",   NA,  text_rect_hexagon,       FALSE,  c("hexagon", "hex", "prepare"),
+  "parallelogram",               FALSE,   "slant", NA,  text_rect_parallelogram, FALSE,  c("lean_right", "lean-r", "lean-right", "in-out"),
+  "parallelogram",               TRUE,    "slant", NA,  text_rect_parallelogram, FALSE,  c("lean_left", "lean-l", "lean-left", "out-in"),
+  "trapezoid",                   FALSE,   "slant", NA,  text_rect_trapezoid,     FALSE,  c("trapezoid", "trap-b", "priority", "trapezoid-bottom"),
+  "flowChartExtract",            FALSE,   "none",  NA,  text_rect_fixed(0.5),    FALSE,  c("tri", "extract", "triangle"),
+  "flowChartMerge",              FALSE,   "none",  NA,  text_rect_fixed(0.5),    FALSE,  c("flip-tri", "manual-file", "flipped-triangle"),
+  "flowChartCollate",            FALSE,   "none",  NA,  text_rect_fixed(0.5),    FALSE,  c("hourglass", "collate"),
+  "flowChartManualInput",        FALSE,   "none",  NA,  text_rect_full,          FALSE,  c("sl-rect", "manual-input", "sloped-rectangle"),
   # flowchart symbols
-  "flowChartPredefinedProcess",  FALSE,   "none",  NA,    text_rect_fixed(0.75),   c("subroutine", "fr-rect", "subprocess", "subproc",
+  "flowChartPredefinedProcess",  FALSE,   "none",  NA,  text_rect_fixed(0.75),   TRUE,   c("subroutine", "fr-rect", "subprocess", "subproc",
                                                                                      "framed-rectangle"),
-  "flowChartDocument",           FALSE,   "none",  NA,    text_rect_full,          c("doc", "document"),
-  "flowChartMultidocument",      FALSE,   "none",  NA,    text_rect_none,          c("docs", "documents", "st-doc", "stacked-document"),
-  "flowChartInternalStorage",    FALSE,   "none",  NA,    text_rect_none,          c("win-pane", "internal-storage", "window-pane"),
-  "flowChartDelay",              FALSE,   "none",  NA,    text_rect_none,          c("delay", "half-rounded-rectangle"),
-  "flowChartDisplay",            FALSE,   "none",  NA,    text_rect_fixed(0.667),  c("curv-trap", "curved-trapezoid", "display"),
-  "flowChartOnlineStorage",      FALSE,   "none",  NA,    text_rect_fixed(0.667),  c("bow-rect", "stored-data", "bow-tie-rectangle"),
-  "flowChartPunchedTape",        FALSE,   "none",  NA,    text_rect_full,          c("flag", "paper-tape"),
+  "flowChartDocument",           FALSE,   "none",  NA,  text_rect_full,          FALSE,  c("doc", "document"),
+  "flowChartInternalStorage",    FALSE,   "none",  NA,  text_rect_none,          FALSE,  c("win-pane", "internal-storage", "window-pane"),
+  "flowChartDelay",              FALSE,   "none",  NA,  text_rect_none,          FALSE,  c("delay", "half-rounded-rectangle"),
+  "flowChartDisplay",            FALSE,   "none",  NA,  text_rect_fixed(0.667),  TRUE,   c("curv-trap", "curved-trapezoid", "display"),
+  "flowChartOnlineStorage",      FALSE,   "none",  NA,  text_rect_fixed(0.667),  TRUE,   c("bow-rect", "stored-data", "bow-tie-rectangle"),
+  "flowChartPunchedTape",        FALSE,   "none",  NA,  text_rect_full,          FALSE,  c("flag", "paper-tape"),
   # cylinders
-  "can",                         FALSE,   "none",  NA,    text_rect_full,          c("cylinder", "cyl", "db", "database"),
-  "flowChartMagneticDrum",       FALSE,   "none",  NA,    text_rect_none,          c("h-cyl", "das", "horizontal-cylinder"),
-  "flowChartMagneticDisk",       FALSE,   "none",  NA,    text_rect_full,          c("lin-cyl", "disk", "lined-cylinder"),
+  "can",                         FALSE,   "cap",   NA,  text_rect_can,           FALSE,  c("cylinder", "cyl", "db", "database"),
+  "flowChartMagneticDisk",       FALSE,   "none",  NA,  text_rect_disk,          FALSE,  c("lin-cyl", "disk", "lined-cylinder"),
   # pictures
-  "cloud",                       FALSE,   "none",  NA,    text_rect_none,          "cloud",
-  "lightningBolt",               FALSE,   "none",  NA,    text_rect_none,          c("bolt", "com-link", "lightning-bolt")
+  "cloud",                       FALSE,   "none",  NA,  text_rect_none,          FALSE,  "cloud"
 )
 
-#' The text rectangle c(share, offset) of a figure drawn w x h (see "Word's
+#' The text rectangle c(share, offset, top, bottom) of a figure drawn w x h (see "Word's
 #' text rectangles"): custom geometry declares its whole box; a preset the
 #' registry does not know has none
 #' @noRd
@@ -124,16 +146,18 @@ figure_text_rect <- function(prst, adj, w, h) {
 #' Columns: `shape`; `prst`, the Word preset; `flip_h`, `flip_v`; `adj`, how
 #' the adjust value is measured from the drawing ("none"; "round": the corner
 #' radius; "slant": the horizontal inset of a parallelogram or trapezoid;
-#' "hex": the hexagon's inset); `adj_default`, the adjust value when the
-#' drawing gives no measure (a stadium is fully rounded however it is drawn),
-#' NA for the preset's own default.
+#' "hex": the hexagon's inset; "cap": a cylinder's cap depth); `adj_default`,
+#' the adjust value when the drawing gives no measure (a stadium is fully
+#' rounded however it is drawn), NA for the preset's own default;
+#' `fits_only`, TRUE for a figure kept only when the label fits its text
+#' rectangle.
 #' @noRd
 shape_registry <- function() {
   figs <- .registry_figures
   rows <- rep(seq_len(nrow(figs)), lengths(figs$shapes))
   tibble::tibble(shape = unlist(figs$shapes), prst = figs$prst[rows],
                  flip_h = figs$flip_h[rows], flip_v = FALSE, adj = figs$adj[rows],
-                 adj_default = figs$adj_default[rows])
+                 adj_default = figs$adj_default[rows], fits_only = figs$fits_only[rows])
 }
 
 # ---- Mermaid's node data --------------------------------------------------------
@@ -216,13 +240,26 @@ unit_table <- function(pu, pos, nodes) {
   u <- pu[first, c("key", "kind", "id", "start", "end")]
   u$pos <- pos[first]
   hand_drawn <- tapply(pu$hand_drawn[keyed], pu$key[keyed], any)
-  node_row <- match(u$id, nodes$id, incomparables = NA)
-  node_row[!u$kind %in% c("node", "subgraph")] <- NA_integer_
+  node_row <- data_rows(u, nodes)
   u$shape <- nodes$shape[node_row]
   u$parent <- nodes$parent[node_row]
   u$hand_drawn <- unname(hand_drawn[u$key]) | nodes$look[node_row] %in% "handDrawn"
   u$name <- mermaid_name(u$kind, unit_tag(u))
   u
+}
+
+# The row of the node data each unit takes: the k-th unit drawn with an id
+# (in paint order) takes the k-th node with that id, the last when there are
+# fewer (two cards of one id each keep their own column). NA for an edge, an
+# edge label and a unit the data does not know.
+data_rows <- function(u, nodes) {
+  drawn <- u$kind %in% c("node", "subgraph") & !is.na(u$id)
+  k <- stats::ave(seq_along(u$id), ifelse(drawn, u$id, NA_character_), FUN = seq_along)
+  rows_of <- split(seq_len(nrow(nodes)), factor(nodes$id, levels = unique(nodes$id)))
+  purrr::map_int(seq_len(nrow(u)), function(i) {
+    own <- if (drawn[[i]]) rows_of[[u$id[[i]]]]
+    if (length(own) == 0L) NA_integer_ else own[[min(k[[i]], length(own))]]
+  })
 }
 
 # A unit's name tag: an edge is <start>-<end>, its label <start>:<end>, and
@@ -275,8 +312,23 @@ outline_inset_adj <- function(shapes, box) {
     if (length(r) == 0L) numeric() else round_adj(r[[1]], box)
   },
   slant = outline_inset_adj,
-  hex = outline_inset_adj
+  hex = outline_inset_adj,
+  cap = function(shapes, box) {
+    ry <- cap_depth(shapes, box)
+    if (is.na(ry)) numeric() else c(adj = round(200000 * ry / min(box[[3]], box[[4]])))
+  }
 )
+
+# The vertical radius of a cylinder's top ellipse as the drawing has it: the
+# distance from the outline's start (the ellipse's left end, in Mermaid's
+# cylinder path) up to the top of the box. NA when the drawing gives no cap
+# (a start on the top edge, or a cap taller than half the shape).
+cap_depth <- function(shapes, box) {
+  path <- purrr::detect(shapes$path, function(p) !is.null(p) && nrow(p) > 0L)
+  if (is.null(path) || path$cmd[[1]] != "M") return(NA_real_)
+  ry <- path$y[[1]] - box[[2]]
+  if (ry > .tolerance$flat_px && ry < box[[4]] / 2) ry else NA_real_
+}
 
 #' A node with a registered preset as ONE shape: the box of all its drawn
 #' prims, the fill of the largest filled one, the outline of the last stroked
@@ -286,9 +338,13 @@ outline_inset_adj <- function(shapes, box) {
 #'
 #' @param slack What the text's width is multiplied by for Word to set it
 #'   (see fit_text()).
-#' @return list(shape, free): `shape` the one items row; `free` the unit's
-#'   text pieces when they do not fit (they are then text boxes of their
-#'   own, drawn over the shape), else none.
+#' @return list(shape, free, extra): `shape` the one items row; `free` the
+#'   unit's text pieces when they do not fit (they are then text boxes of
+#'   their own, drawn over the shape), else none; `extra` the items that
+#'   belong with the shape (a lined cylinder's second arc), in paint order
+#'   after it. NULL for a figure kept only when its label fits
+#'   (`fits_only`) whose label does not: the node is then drawn from its own
+#'   outline, as an unregistered shape is.
 #' @noRd
 registered_item <- function(pu, reg, hand_drawn, name, slack = .text_slack$measured) {
   # An icon in the label is no part of the node's outline or paint.
@@ -319,12 +375,15 @@ registered_item <- function(pu, reg, hand_drawn, name, slack = .text_slack$measu
 
   texts <- pu[pu$kind == "text", ]
   fitted <- if (nrow(texts) > 0L) {
-    fit_text(place_text(combine_texts(texts$text), box), box, prst, adj, slack)
+    rect <- figure_text_rect(prst, adj, box[[3]], box[[4]])
+    fit_text(place_text(combine_texts(texts$text), box, rect = rect), box, prst, adj, slack)
   }
   text <- fitted$text
   held <- !is.null(fitted)
+  if (isTRUE(reg$fits_only) && nrow(texts) > 0L && !held) return(NULL)
 
   paint <- paint_from(shapes, fill_from, stroke_from)
+  fill_rule <- shapes$fill_rule[[if (is.na(fill_from)) 1L else fill_from]]
   if (hachure) paint[c("fill", "fill_a")] <- list(shapes$stroke[[1]], shapes$stroke_a[[1]])
   hatch <- if (hachure) {
     hatch_style(shapes$path[[1]], shapes$stroke_w[[1]], shapes$stroke[[1]])
@@ -338,12 +397,36 @@ registered_item <- function(pu, reg, hand_drawn, name, slack = .text_slack$measu
     fill_pattern = hatch$pattern, fill_bg = hatch$bg,
     label = if (held) paste(texts$label, collapse = "\n") else "",
     flip_h = reg$flip_h, flip_v = reg$flip_v, adj = list(adj),
-    closed = TRUE, freeform = isTRUE(fitted$freeform),
+    closed = TRUE, freeform = isTRUE(fitted$freeform), fill_rule = fill_rule,
     text = list(text),
     href = first_present(pu$href),
     depth = 0L
   )
-  list(shape = shape, free = if (held) texts[0, ] else texts)
+  extra <- if (identical(prst, "flowChartMagneticDisk") && !hand_drawn) {
+    lined_cylinder_arc(shapes, fill_from, stroke_from)
+  }
+  list(shape = shape, free = if (held) texts[0, ] else texts, extra = extra)
+}
+
+#' The second arc of a lined cylinder, which the preset (a plain cylinder)
+#' lacks, as an item of its own: the last sub-path of the outline when that
+#' is a separate open one, drawn with the node's stroke and no fill; NULL when
+#' the outline has none
+#' @param shapes The node's outline pieces.
+#' @param fill_from,stroke_from The rows the node's paint comes from (NA: none).
+#' @noRd
+lined_cylinder_arc <- function(shapes, fill_from, stroke_from) {
+  path <- shapes$path[[if (is.na(fill_from)) 1L else fill_from]]
+  parts <- if (!is.null(path) && !is.na(stroke_from)) subpaths(path)
+  if (length(parts) < 2L) return(NULL)
+  arc <- parts[[length(parts)]]
+  if (any(arc$cmd == "Z")) return(NULL)
+  box <- path_bbox(arc)
+  if (anyNA(box)) return(NULL)
+  paint <- paint_from(shapes, NA_integer_, stroke_from)
+  rlang::exec(new_item, name = "mermaid:shape", kind = "shape",
+              x = box[[1]], y = box[[2]], w = box[[3]], h = box[[4]],
+              !!!paint, path = list(arc), closed = FALSE, depth = 0L)
 }
 
 # ---- hand-drawn hatching -------------------------------------------------------

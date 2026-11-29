@@ -662,8 +662,8 @@ test_that("S12: the frame takes a shape id, counted in next_id; the scene has no
 # -- S13. A cylinder's label sits where Mermaid put it ---------------------------------
 #
 # Box 20..120 x 20..100 (w 100, h 80); the label 40 x 16 at x 50, top `ty`.
-# can with a cap of ry 5: adj = round(200000 * 5 / 100) = 10000, y1 = 100 *
-# 10000 / 200000 = 5, text rectangle offsets (top, bottom) = (10, 5).
+# can with a cap of ry 5: adj = round(200000 * 5 / min(100, 80)) = 12500,
+# y1 = 80 * 12500 / 200000 = 5, text rectangle offsets (top, bottom) = (10, 5).
 #   centre  ty 52: t 32, b 32: net = (32-10) - (32-5) = -5: insets t 0, b 5
 #   top     ty 34: t 14: tIns 4;  ty 24: t 4: tIns max(0, 4-10) = 0
 #   bottom  ty 70: b 100-86 = 14: bIns 14 - 5 = 9
@@ -690,7 +690,7 @@ s13_render <- function(shape, prim, ty) {
 }
 s13_insets <- function(shape, prim, ty) {
   items <- build_scene(s13_render(shape, prim, ty))$items
-  expect_equal(items$prst[items$kind == "shape"][[1]], if (grepl("cyl|disk", shape) && shape != "cyl") "flowChartMagneticDisk" else "can")
+  expect_equal(items$prst[items$kind == "shape"][[1]], if (shape %in% c("lin-cyl", "disk", "lined-cylinder")) "flowChartMagneticDisk" else "can")
   items$text[has_text(items)][[1]]$insets
 }
 
@@ -703,11 +703,11 @@ test_that("S13: can with a cap: vertical insets are measured from the text recta
   }
 })
 
-test_that("S13: can's adj is written from the drawn cap's ry (5 on 100 wide: 10000)", {
+test_that("S13: can's adj is written from the drawn cap's ry (5 on a short side of 80: 12500)", {
   items <- build_scene(s13_render("cylinder", can_cap(), 52))$items
-  expect_equal(unname(items$adj[[which(items$kind == "shape")[[1]]]]["adj"]), 10000)
+  expect_equal(unname(items$adj[[which(items$kind == "shape")[[1]]]]["adj"]), 12500)
   doc <- dml_doc(build_diagram_xml(s13_render("cylinder", can_cap(), 52))$xml)
-  expect_equal(unname(shape_adj(shape_named(doc, node_name("X")))["adj"]), 10000)
+  expect_equal(unname(shape_adj(shape_named(doc, node_name("X")))["adj"]), 12500)
 })
 
 test_that("S13: the top and bottom insets reach the XML in EMU", {

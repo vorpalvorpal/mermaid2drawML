@@ -378,7 +378,38 @@ geometry_xml <- function(it, w, h, s) {
   local <- path_map_points(it$path, function(x, y) list(x = (x - it$x) * s, y = (y - it$y) * s))
   # Word puts a line end on every sub-path of one a:path (a hand-drawn edge,
   # which rough.js strokes twice, would show four heads).
-  dml_cust_geom(local, w, h, split = has_line_end(it))
+  dml_cust_geom(local, w, h, split = has_line_end(it) || fills_by_sub_path(it))
+}
+
+#' Whether a filled outline is written as one a:path per sub-path
+#'
+#' SVG fills by the non-zero rule: sub-paths that all wind the same way
+#' (a subroutine's inner and outer rectangle, a cylinder's top ellipse and
+#' its body) are filled everywhere. Word fills one a:path by the even-odd
+#' rule, leaving doubly covered parts empty, but fills each of several
+#' a:paths on its own. So a filled, non-zero outline of more than one
+#' sub-path, all winding one way, is split; a real hole (mixed windings) and
+#' an even-odd fill stay one a:path.
+#' @noRd
+fills_by_sub_path <- function(it) {
+  if (is.na(it$fill) || !identical(it$fill_rule, "nonzero") || is.null(it$path)) return(FALSE)
+  areas <- purrr::map_dbl(subpaths(it$path), signed_area)
+  length(areas) > 1L && (all(areas >= 0) || all(areas <= 0))
+}
+
+# The signed area of a sub-path's polygon through its points (control points
+# of curves included): positive when it runs clockwise with y down.
+signed_area <- function(path) {
+  pts <- path[path$cmd != "Z", ]
+  x <- as.vector(t(cbind(pts$x1, pts$x2, pts$x)))
+  y <- as.vector(t(cbind(pts$y1, pts$y2, pts$y)))
+  keep <- !is.na(x) & !is.na(y)
+  x <- x[keep]
+  y <- y[keep]
+  n <- length(x)
+  if (n < 3L) return(0)
+  next_i <- c(seq_len(n)[-1L], 1L)
+  sum(x * y[next_i] - x[next_i] * y) / 2
 }
 
 # A connector cannot hold text or a fill, so an open outline that took a label

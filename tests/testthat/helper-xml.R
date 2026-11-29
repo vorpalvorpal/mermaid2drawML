@@ -75,7 +75,11 @@ descendant_names <- function(node) {
   setdiff(n, shape_name(node))
 }
 
-all_wsp <- function(doc) xfind(doc, "//wps:wsp")
+# The drawing's shapes: every wps:wsp but the invisible `mermaid:frame` that is
+# the root group's first child (it covers the group's child space so that Word
+# places the drawing as declared; it is no part of what was drawn). Tests of
+# the frame itself look for it by name.
+all_wsp <- function(doc) xfind(doc, "//wps:wsp[not(wps:cNvPr/@name = 'mermaid:frame')]")
 
 # The one wps:wsp of a drawing; fails the test when there is not exactly one.
 the_wsp <- function(doc) {

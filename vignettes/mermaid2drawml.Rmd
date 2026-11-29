@@ -301,11 +301,15 @@ The names show in Word's Selection Pane:
 | `mermaid:group:<id or class>` | parts Mermaid drew inside one element: a legend entry, an actor |
 | `mermaid:icon:<node id>` | an icon, kept apart from its node's outline |
 | `mermaid:image[:<id>]` | an embedded picture |
-| `mermaid:shape` | a shape of a diagram without node data (block, sankey) |
+| `mermaid:shape` | a shape of a diagram without node data (block, sankey), or a lined cylinder's second arc |
+| `mermaid:frame` | an invisible rectangle as large as the drawing, the first shape; it keeps Word from moving the drawing's contents, so leave it |
 
 Names come from Mermaid's own node and edge data. Block and sankey diagrams
 have none, so their shapes are named generically (`mermaid:shape`,
-`mermaid:group:…`) rather than `mermaid:node:…`.
+`mermaid:group:…`) rather than `mermaid:node:…`. A node Word has no true
+preset for (a lightning bolt, a horizontal cylinder, stacked documents, and a
+subroutine, stored data or display whose label is too wide for the preset) is
+drawn from Mermaid's outline.
 
 Line ends are Word's own arrow heads where Word has the figure, sized from
 Mermaid's marker and reaching the node. Ends Word cannot draw (crow's

@@ -544,7 +544,9 @@ test_that("W5: the same path without a line end is one a:path", {
 })
 
 test_that("W5: a filled closed path with a hole and no line end stays one a:path", {
-  p <- prim_path("M10,10 L110,10 L110,60 L10,60 Z M30,20 L90,20 L90,50 L30,50 Z",
+  # the inner loop runs the other way round: a real hole (two loops that wind
+  # the same way are filled whole and written one a:path each, S6)
+  p <- prim_path("M10,10 L110,10 L110,60 L10,60 Z M30,20 L30,50 L90,50 L90,20 Z",
                  fill = "#AAAAAA", stroke = "#333333")
   expect_equal(path_count(p), 1L)
 })
