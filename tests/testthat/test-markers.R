@@ -32,7 +32,7 @@ test_that("marker_start is the head (path start) and marker_end the tail (path e
                                         marker_start = "class-aggregationStart",
                                         marker_end = "class-dependencyEnd")))
   expect_equal(items$head, "diamond")
-  expect_equal(items$tail, "arrow")
+  expect_equal(items$tail, "stealth")
 })
 
 test_that("a path or line without markers has no ends", {
@@ -56,7 +56,7 @@ test_that("line_end_kind() maps each documented marker id pattern", {
     "class-extensionEnd" = "triangle",
     "class-extensionStart" = "triangle",
     "requirement-requirement_arrowEnd" = "arrow",
-    "class-dependencyEnd" = "arrow",
+    "class-dependencyEnd" = "stealth",
     "my-stickEnd" = "arrow",
     "flowchart-v2-circleEnd" = "oval",
     "class-lollipopStart" = "oval",
@@ -92,7 +92,7 @@ test_that("without definitions, each marker id gives its Word end or its fallbac
     "class-aggregationStart" = "diamond",       # hollow: nearest filled end
     "class-compositionStart" = "diamond",
     "flowchart-v2-circleEnd" = "oval", "class-lollipopEnd" = "oval",
-    "class-dependencyEnd" = "arrow", "stickTopArrowHead" = "arrow",
+    "class-dependencyEnd" = "stealth", "stickTopArrowHead" = "arrow",
     "requirement-requirement_arrowEnd" = "arrow",
     "filled-head" = "stealth", "stateDiagram-barbEnd" = "stealth",
     "flowchart-v2-pointEnd" = "triangle", "arrowhead" = "triangle",
@@ -151,7 +151,7 @@ test_that("with a definition, Word-drawable ends stay Word ends and add no shape
     "class-compositionEnd" = list("diamond", filled_diamond),
     "flowchart-v2-circleEnd" = list("oval", marker_circle_end()),
     "flowchart-v2-pointEnd" = list("triangle", marker_arrow_point()),
-    "class-dependencyEnd" = list("arrow", marker_arrow_point()),
+    "class-dependencyEnd" = list("stealth", marker_arrow_point()),
     "filled-head" = list("stealth", marker_arrow_point())
   )
   for (id in names(defs)) {
@@ -588,7 +588,7 @@ test_that("a big triangle, stealth or arrow end stays a Word end", {
   # 40 px on a 1 px line: viewBox 0..10 at scale 4, tip 5 beyond refX -> +20 px
   def <- marker_arrow_point(w = 40)
   for (case in list(c("flowchart-v2-pointEnd", "triangle"), c("filled-head", "stealth"),
-                    c("class-dependencyEnd", "arrow"))) {
+                    c("class-dependencyEnd", "stealth"))) {
     items <- marked_items(a_line(id = "msg", marker_end = case[[1]]), def, case[[1]])
     ln <- lines_of(items)
     expect_equal(ln$tail, case[[2]], info = case[[1]])

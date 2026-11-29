@@ -617,7 +617,8 @@ test_that("W7: stops with alpha below 1 are blended over white and lose a:alpha"
   expect_length(xfind(doc, "//a:gs//a:alpha"), 0L)
   g <- grad_of(shape_sppr(all_wsp(doc)[[1]]))
   expect_false(is.null(g))
-  expect_equal(g$stops$color, c("FF8080", "0000FF"))
+  # (a two-stop linear gradient also has a middle stop, L3)
+  expect_equal(g$stops$color[c(1, 3)], c("FF8080", "0000FF"))
   expect_true(all(is.na(g$stops$alpha)))
 })
 
@@ -626,7 +627,7 @@ test_that("W7: the blend is c * a + 255 * (1 - a) per channel, rounded", {
   g <- grad_of(shape_sppr(all_wsp(doc)[[1]]))
   blend <- function(rgb, a) sprintf("%02X", as.integer(round(rgb * a + 255 * (1 - a))))
   expect_equal(g$stops$color[[1]], paste0(blend(c(0, 0, 255), 0.25), collapse = ""))
-  expect_equal(g$stops$color[[2]], paste0(blend(c(16, 32, 48), 0.75), collapse = ""))
+  expect_equal(g$stops$color[[3]], paste0(blend(c(16, 32, 48), 0.75), collapse = ""))
 })
 
 test_that("W7: the item moves to the front of its siblings, keeping the others' order", {
@@ -656,7 +657,7 @@ test_that("W7: a gradient whose stops are all opaque is untouched and stays in p
   expect_equal(shape_fill(shapes[[1]])$color, "00FF00")
   g <- grad_of(shape_sppr(shapes[[2]]))
   expect_false(is.null(g))
-  expect_equal(g$stops$color, c("FF0000", "0000FF"))
+  expect_equal(g$stops$color[c(1, 3)], c("FF0000", "0000FF"))
   expect_equal(shape_fill(shapes[[3]])$color, "FFFF00")
 })
 

@@ -368,11 +368,11 @@ test_that("flowchart-paint XML: one edge shape per drawn link, styled from the p
     expect_true(shape_is_custom(e) || identical(shape_prst(e), "line"), info = nm)
     expect_false(is_missing_node(xfirst(e, "./wps:cNvCnPr")), info = nm)
   }
-  dash <- function(name) shape_ln(shape_named(doc, name))$dash
-  expect_equal(dash("mermaid:edge:B-D"), "sysDash")       # dotted: dash 2 at width 1
-  expect_true(is.na(dash("mermaid:edge:A-B")))
-  expect_true(is.na(dash("mermaid:edge:B-C")))
-  expect_true(is.na(dash("mermaid:edge:E-C")))
+  dash <- function(name) ln_custdash(ln_node(shape_named(doc, name)))
+  expect_equal(dash("mermaid:edge:B-D")$d, 200000)        # dotted: dash 2 at width 1
+  expect_equal(nrow(dash("mermaid:edge:A-B")), 0L)
+  expect_equal(nrow(dash("mermaid:edge:B-C")), 0L)
+  expect_equal(nrow(dash("mermaid:edge:E-C")), 0L)
   expect_near(shape_ln(shape_named(doc, "mermaid:edge:E-C"))$w, 3.5 * 9525, tol = 1)
 })
 
@@ -381,8 +381,9 @@ test_that("flowchart-paint XML: the edge label is a filled shape with its text i
   expect_true(is_wsp_node(el))
   f <- shape_fill(el)
   expect_equal(f$color, "E8E8E8")
-  # three stacked backgrounds at 0.5, 0.8, 0.8: 1 - 0.5 * 0.2 * 0.2 = 0.98
-  expect_near(f$alpha, 98000, tol = 100)
+  # two stacked backgrounds that paint, at 0.5 and 0.8 (the span around the
+  # label paints none, L7): 1 - 0.5 * 0.2 = 0.9
+  expect_near(f$alpha, 90000, tol = 100)
   expect_equal(shape_paragraph_texts(el), "yes")
 })
 

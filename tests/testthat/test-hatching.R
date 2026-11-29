@@ -2,19 +2,22 @@
 # zigzag path (rough.js hachure) under the rough outline. Word has no
 # hachure, so the node's one shape gets a preset pattern fill instead of a
 # flat colour: items carry fill_pattern (a DrawingML preset name, NA for
-# none), the emitter writes a:pattFill with the hatch colour as foreground
-# and nothing behind it. The preset follows the hatch direction. A solid
-# hand-drawn fill stays solid, and the classic look never gets a pattern.
+# none), the emitter writes a:pattFill with the hatch colour as foreground.
+# The preset follows the hatch direction; its density (light or dark, and a
+# background behind it) follows how much the strokes cover (L6 of
+# contract-lines.md, tested in test-lines-paint.R); the helper's dense
+# hachure (4 px strokes 5 px apart) is the dark pattern on a background of the
+# hatch colour blended over white. A solid hand-drawn fill stays solid, and
+# the classic look never gets a pattern.
 
 node_a <- function(r) item_named(build_scene(r)$items, "mermaid:node:A")
 
 node_a_xml <- function(r) shape_named(dml_doc(build_diagram_xml(r)$xml), "mermaid:node:A")
 
-# A pattern fill with nothing behind the hatch: a fully transparent a:bgClr
-# (the schema needs no a:bgClr, but Word reads one).
-expect_no_background <- function(patt, info = NULL) {
-  testthat::expect_true(!is.null(patt) && patt$has_bg && isTRUE(patt$bg_alpha == 0),
-                        info = info)
+# A pattern fill with an opaque background behind the hatch (a dense hachure).
+expect_dense_background <- function(patt, info = NULL) {
+  testthat::expect_true(!is.null(patt) && patt$has_bg && is.na(patt$bg_alpha) &&
+                          !is.na(patt$bg), info = info)
 }
 
 test_that("every item has a fill_pattern column, NA for an ordinary fill", {
@@ -31,7 +34,7 @@ test_that("a hand-drawn rect with a hachure fill is one shape with a pattern and
   expect_equal(nrow(a), 1L)
   expect_equal(a$kind, "shape")
   expect_equal(a$prst, "rect")
-  expect_equal(a$fill_pattern, "ltUpDiag")
+  expect_equal(a$fill_pattern, "dkUpDiag")
   expect_equal(a$stroke, "999999")
   expect_equal(a$stroke_w, 1.3)
   expect_identical(a$label, "Label")
@@ -46,9 +49,9 @@ test_that("in the XML the hatch is a:pattFill with the hatch colour in front", {
   expect_true(is_missing_node(xfirst(sp, "./a:solidFill")))
   patt <- patt_of(sp)
   expect_false(is.null(patt))
-  expect_equal(patt$prst, "ltUpDiag")
+  expect_equal(patt$prst, "dkUpDiag")
   expect_equal(patt$fg, "EEEEEE")
-  expect_no_background(patt)
+  expect_dense_background(patt)
   ln <- shape_ln(node)
   expect_equal(ln$kind, "solid")
   expect_equal(ln$color, "999999")
@@ -58,12 +61,12 @@ test_that("in the XML the hatch is a:pattFill with the hatch colour in front", {
 test_that("the preset follows the direction of the hatch strokes", {
   # Angles in SVG terms (y down): negative runs up to the right.
   cases <- c(
-    "-41" = "ltUpDiag",  # rough.js's default hachure angle
-    "-49" = "ltUpDiag",  # what flowchart-handdrawn's hatches measure
-    "135" = "ltUpDiag",  # the same strokes drawn the other way
-    "45" = "ltDnDiag", "-135" = "ltDnDiag",
-    "0" = "ltHorz", "8" = "ltHorz", "180" = "ltHorz",
-    "90" = "ltVert", "-80" = "ltVert"
+    "-41" = "dkUpDiag",  # rough.js's default hachure angle
+    "-49" = "dkUpDiag",  # what flowchart-handdrawn's hatches measure
+    "135" = "dkUpDiag",  # the same strokes drawn the other way
+    "45" = "dkDnDiag", "-135" = "dkDnDiag",
+    "0" = "dkHorz", "8" = "dkHorz", "180" = "dkHorz",
+    "90" = "dkVert", "-80" = "dkVert"
   )
   for (ang in names(cases)) {
     r <- handdrawn_node_render(angle = as.numeric(ang))
@@ -107,13 +110,13 @@ test_that("flowchart-handdrawn: every node and the subgraph are hatched with the
   for (k in seq_len(nrow(expected))) {
     nm <- expected$name[[k]]
     it <- item_named(items, nm)
-    expect_equal(it$fill_pattern, "ltUpDiag", info = nm)
+    expect_equal(it$fill_pattern, "dkUpDiag", info = nm)
     expect_equal(it$stroke, expected$stroke[[k]], info = nm)
     node <- shape_named(doc, nm)
     patt <- patt_of(shape_sppr(node))
-    expect_equal(patt$prst, "ltUpDiag", info = nm)
+    expect_equal(patt$prst, "dkUpDiag", info = nm)
     expect_equal(patt$fg, expected$fg[[k]], info = nm)
-    expect_no_background(patt, info = nm)
+    expect_dense_background(patt, info = nm)
     expect_equal(shape_ln(node)$color, expected$stroke[[k]], info = nm)
   }
   # Edge labels have solid backgrounds and keep them.
@@ -161,7 +164,7 @@ test_that("a hand-drawn diamond drawn as its outline alone has no fill", {
 test_that("a hatch with an outline is still a pattern fill, for a rect and a diamond", {
   for (shape in c("squareRect", "diamond")) {
     r <- handdrawn_node_render(shape = shape)
-    expect_equal(node_a(r)$fill_pattern, "ltUpDiag", info = shape)
+    expect_equal(node_a(r)$fill_pattern, "dkUpDiag", info = shape)
     expect_false(is.null(patt_of(shape_sppr(node_a_xml(r)))), info = shape)
   }
 })

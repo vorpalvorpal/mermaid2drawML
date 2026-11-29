@@ -461,18 +461,22 @@ fit_squeezed <- function(s) {
 }
 
 test_that("L5: with X4's spacing the written value is the rounded SUM of the unrounded twips", {
-  # 11.5 px at scale 1: exact 17.25, written 17: fit = 80 * 15 * (1 - 17 / 17.25) / 9 = +1.9324
-  # X4: -1.03 px = -15.45 twips. Sum -13.5176 -> -14 (rounding each first would give -15 + 2 = -13)
+  # 11.5 px at scale 1: exact 17.25, written 17. The fit is taken from the
+  # row's NATURAL width, the 80 px the browser drew less its own spacing over
+  # the 9 gaps: 80 + 1.03 * 9 = 89.27; fit = 89.27 * 15 * (1 - 17 / 17.25) / 9
+  # = +2.1563 (the squeezed 80 px would give +1.9324).
+  # X4: -1.03 px = -15.45 twips. Sum -13.2937 -> -13 (from 80 px: -13.52 -> -14)
   doc <- fit_squeezed(-1.03)
   r <- text_runs_of(doc)
   expect_equal(r$sz, c(17, 17))
-  expect_equal(r$sp, c(-14, -14))
+  expect_equal(r$sp, c(-13, -13))
 })
 
 test_that("L5: X4's indent correction uses the total spacing", {
-  # total -14: right indent 14, left 0
-  expect_equal(unname(doc_indents(fit_squeezed(-1.03))), rbind(c(0, 14)))
-  # +0.6 px = 9 twips (under 10 on its own) + 1.9324 = 10.93 -> 11: a centred row, left indent 11
+  # total -13: right indent 13, left 0
+  expect_equal(unname(doc_indents(fit_squeezed(-1.03))), rbind(c(0, 13)))
+  # +0.6 px = 9 twips (under 10 on its own); natural 80 - 5.4 = 74.6, fit
+  # 74.6 * 15 * (1 - 17 / 17.25) / 9 = 1.802; 10.80 -> 11: a centred row, left indent 11
   doc <- fit_squeezed(0.6)
   expect_equal(text_runs_of(doc)$sp, c(11, 11))
   expect_equal(unname(doc_indents(doc)), rbind(c(11, 0)))

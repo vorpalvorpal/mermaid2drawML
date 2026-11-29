@@ -123,9 +123,20 @@ field_link_runs <- function(runs_xml, url) {
 spacing_twips <- function(runs, width, style) {
   px <- runs[["spacing"]] %||% rep(0, nrow(runs))
   browser_part <- px * twips_per_px(style)
-  round(browser_part + width_fit_twips(runs, width, style))
+  natural <- width - gap_spacing_px(runs$t, px)
+  round(browser_part + width_fit_twips(runs, natural, style))
 }
 
+# What the browser's spacing added to a row's width, px: each run's spacing
+# after each of its characters, except the row's last.
+gap_spacing_px <- function(t, px) {
+  if (length(px) == 0L) return(0)
+  sum(px * nchar(t)) - px[[length(px)]]
+}
+
+# The spacing, twips per gap, that makes up for the font size being rounded
+# to a half point: the row's width as the font sets it (`width`, px, without
+# the browser's own spacing) times the share the rounding took.
 width_fit_twips <- function(runs, width, style) {
   gaps <- sum(nchar(runs$t)) - 1L
   maths <- !all(is.na(runs[["math"]] %||% NA_character_))

@@ -257,7 +257,8 @@ Beyond shapes and text, these are carried over:
   and later).
 - **Gradients** on fills and lines, linear and radial, become Word gradient
   fills. Sankey bands keep their colour ramp. Word's radial gradient only
-  approximates SVG's.
+  approximates SVG's. A two-colour linear gradient gets a middle stop, so Word
+  blends it as the browser does.
 - **Hyperlinks** (`click X href`; only `http`, `https` and `mailto`).
   `links = "shape"` (default) makes the shape the click target and needs a
   relationship in the document, which `body_add_mermaid()` registers.
@@ -278,8 +279,11 @@ Beyond shapes and text, these are carried over:
   cannot be given is written as plain text, with a
   `mermaid2drawml_unsupported` warning.
 - **Hand-drawn look**: hatching becomes a Word pattern fill in the hatch's
-  direction and colour. It is an approximation: Word's pattern, not Mermaid's
-  strokes.
+  direction and colour, light or dark and, for a dense hatch, over a lighter
+  background, to match how much of the shape the strokes cover. It is an
+  approximation: Word's pattern, not Mermaid's strokes.
+- **Dashes and corners** keep Mermaid's own dash lengths, line ends (butt,
+  round or square) and corner joins (mitre, round or bevel).
 
 ## What comes out
 
