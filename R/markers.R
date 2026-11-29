@@ -35,7 +35,8 @@
   "composition",                                             "diamond",  FALSE,
   "lollipop",                                                "oval",     TRUE,
   "circle",                                                  "oval",     FALSE,
-  "dependency|stick|requirement_arrow",                      "arrow",    FALSE,
+  "dependency",                                              "stealth",  FALSE,
+  "stick|requirement_arrow",                                 "arrow",    FALSE,
   "filled-head|barb",                                        "stealth",  FALSE,
   "point|arrowhead",                                         "triangle", FALSE
 )

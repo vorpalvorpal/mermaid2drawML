@@ -303,7 +303,8 @@ registered_item <- function(pu, reg, hand_drawn, name, slack = .text_slack$measu
   stroke_from <- if (length(stroked) > 0L) max(stroked) else NA_integer_
   # The hand-drawn look paints the fill as hachure strokes, drawn first and
   # followed by the outline. Word has no hachure: the hatch's colour becomes
-  # the fill, drawn as the line pattern nearest the strokes' direction. A
+  # the fill, drawn as the line pattern nearest the strokes' direction and
+  # density (hatch_style()). A
   # node with no fill (fill:none) is drawn as its outline alone, so a hatch
   # needs a stroke-only piece besides that outline.
   hachure <- is.na(fill_from) && hand_drawn && length(stroked) > 1L
@@ -325,13 +326,16 @@ registered_item <- function(pu, reg, hand_drawn, name, slack = .text_slack$measu
 
   paint <- paint_from(shapes, fill_from, stroke_from)
   if (hachure) paint[c("fill", "fill_a")] <- list(shapes$stroke[[1]], shapes$stroke_a[[1]])
+  hatch <- if (hachure) {
+    hatch_style(shapes$path[[1]], shapes$stroke_w[[1]], shapes$stroke[[1]])
+  } else list(pattern = NA_character_, bg = NA_character_)
 
   shape <- rlang::exec(
     new_item,
     name = name, kind = "shape",
     x = box[[1]], y = box[[2]], w = box[[3]], h = box[[4]],
     prst = prst, !!!paint,
-    fill_pattern = if (hachure) hatch_pattern(shapes$path[[1]]) else NA_character_,
+    fill_pattern = hatch$pattern, fill_bg = hatch$bg,
     label = if (held) paste(texts$label, collapse = "\n") else "",
     flip_h = reg$flip_h, flip_v = reg$flip_v, adj = list(adj),
     closed = TRUE, freeform = isTRUE(fitted$freeform),
@@ -347,11 +351,17 @@ registered_item <- function(pu, reg, hand_drawn, name, slack = .text_slack$measu
 # Word's light line patterns, by the direction of their lines in degrees
 # clockwise from the x axis with y down (as SVG measures), modulo 180: an
 # "upward" diagonal runs up to the right. rough.js hatches at -41 degrees
-# by default, which is the upward diagonal.
+# by default, which is the upward diagonal. The dark patterns (half covered)
+# have the same names with "dk" for "lt".
 .hatch_presets <- tibble::tibble(
   angle = c(0, 45, 90, 135),
   prst = c("ltHorz", "ltDnDiag", "ltVert", "ltUpDiag")
 )
+
+# Where the hatch's coverage (stroke width over line spacing) chooses the dark
+# pattern, and where it also needs a background.
+.hatch_dark_from <- 0.35
+.hatch_backed_from <- 0.5
 
 #' The preset pattern nearest the direction of a hatch's strokes, NA when
 #' the strokes have no direction to measure
@@ -362,6 +372,55 @@ hatch_pattern <- function(path) {
   # Distance between line directions, which repeat every 180 degrees.
   gap <- abs(((.hatch_presets$angle - ang) + 90) %% 180 - 90)
   .hatch_presets$prst[[which.min(gap)]]
+}
+
+#' The pitch and doubling of a path's hatch lines: list(pitch, spread), px;
+#' NA when fewer than two lines can be told apart
+#'
+#' `pitch` is the median distance, across the lines, between neighbouring
+#' lines. Lines closer together than half the stroke width are one line
+#' (rough.js draws each line twice); `spread` is the median, over the lines,
+#' of the distance across them between the strokes counted as one (0 for a
+#' line without a double).
+#' @param stroke_w The strokes' width, px.
+#' @noRd
+hatch_layout <- function(path, stroke_w) {
+  none <- list(pitch = NA_real_, spread = NA_real_)
+  ang <- stroke_direction(path)
+  if (is.na(ang)) return(none)
+  seg <- path_segments(path)
+  long <- sqrt((seg$x - seg$x0)^2 + (seg$y - seg$y0)^2) > 1e-9
+  a <- ang * pi / 180
+  across <- sort(seg$mx[long] * -sin(a) + seg$my[long] * cos(a))
+  if (length(across) < 2L) return(none)
+  line <- cumsum(c(TRUE, diff(across) > stroke_w / 2))
+  centres <- as.numeric(tapply(across, line, mean))
+  if (length(centres) < 2L) return(none)
+  list(pitch = stats::median(diff(centres)),
+       spread = stats::median(as.numeric(tapply(across, line, function(v) max(v) - min(v)))))
+}
+
+#' How a hand-drawn node's hatch is painted in Word: list(pattern, bg)
+#'
+#' The pattern follows the strokes' direction, and their coverage c (stroke
+#' width plus the spread of a doubled line, over the pitch of the lines,
+#' at most 1) chooses its density: below 0.35 (or when the
+#' spacing cannot be measured) the light pattern; from 0.35 the dark one
+#' (half covered); from 0.5 the dark one over a background of the hatch
+#' colour blended over white with weight min(1, 2c - 1), so that the mean
+#' tone is that of strokes covering c. `bg` is NA for a transparent
+#' background; both NA when the strokes have no direction.
+#' @param colour The hatch colour, "RRGGBB".
+#' @noRd
+hatch_style <- function(path, stroke_w, colour) {
+  light <- hatch_pattern(path)
+  if (is.na(light)) return(list(pattern = NA_character_, bg = NA_character_))
+  layout <- hatch_layout(path, stroke_w)
+  cover <- if (is.na(layout$pitch) || layout$pitch <= 0) 0 else
+    min(1, (stroke_w + layout$spread) / layout$pitch)
+  if (cover < .hatch_dark_from) return(list(pattern = light, bg = NA_character_))
+  list(pattern = sub("^lt", "dk", light),
+       bg = if (cover >= .hatch_backed_from) over_white(colour, min(1, 2 * cover - 1)) else NA_character_)
 }
 
 # Built once: the table is looked up for every node.

@@ -88,8 +88,10 @@ Good, with caveats:
   under an element with opacity, such as Gantt axis ticks) is written as Word
   text-fill transparency. Word 2010 and later show it.
 - **Gradients.** Gradients on fills and lines, linear and radial, become Word
-  gradient fills. Sankey bands keep their colour ramp. Word's radial gradient
-  only approximates SVG's, so a radial one can look a little different.
+  gradient fills. Sankey bands keep their colour ramp. A two-colour linear
+  gradient gets a middle stop, so Word blends it as the browser does. Word's
+  radial gradient only approximates SVG's, so a radial one can look a little
+  different.
 - **Hyperlinks.** `click X href` links are carried over. Only `http`, `https`
   and `mailto` targets are kept. `links = "shape"` (the default) makes the
   shape the click target; it needs a relationship in the document, which
@@ -112,8 +114,12 @@ Good, with caveats:
   cannot be given is written as plain text, with a
   `mermaid2drawml_unsupported` warning.
 - **Hand-drawn look.** Hatching becomes a Word pattern fill in the hatch's
-  direction and colour. It is an approximation: Word's pattern, not Mermaid's
-  strokes.
+  direction and colour, light or dark and, for a dense hatch, over a lighter
+  background, to match how much of the shape the strokes cover. It is an
+  approximation: Word's pattern, not Mermaid's strokes.
+- **Dashes and corners.** Dashed lines keep Mermaid's own dash lengths, and
+  lines keep their line ends (butt, round or square) and corner joins (mitre,
+  round or bevel).
 
 ## Several diagrams
 

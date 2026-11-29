@@ -593,3 +593,140 @@ test_that("S10: a one-row text is placed as before", {
                               prim_text("alone", x = 70, y = 40, w = 60, h = 20)))
   expect_equal(items$text[[1]]$align, "center")
 })
+
+# -- S12. The root group is as large as it says ------------------------------------
+#
+# Interface readings: the frame is the first shape or group child of the root
+# `wpg:wgp`; ids: wp:docPr takes start_id, the frame the next id, so one rect
+# plus the frame with start_id 10 gives ids 10, 11 (frame), 12 and next_id 13.
+
+s12_frame <- function(doc) xfirst(root_group(doc), "./wps:wsp | ./wpg:grpSp")
+
+s12_check <- function(doc, info = NULL) {
+  root <- root_group(doc)
+  f <- s12_frame(doc)
+  expect_equal(shape_name(f), "mermaid:frame", info = info)
+  gx <- shape_xfrm(root)
+  fx <- shape_xfrm(f)
+  expect_equal(c(fx$x, fx$y, fx$cx, fx$cy), c(gx$chx, gx$chy, gx$chcx, gx$chcy), info = info)
+  expect_equal(shape_prst(f), "rect", info = info)
+  expect_equal(shape_fill(f)$kind, "none", info = info)
+  expect_equal(shape_ln(f)$kind, "none", info = info)
+  expect_length(xfind(f, ".//w:txbxContent"), 0L)
+  expect_false(is_missing_node(xfirst(f, "./wps:bodyPr")), info = info)
+}
+
+test_that("S12: the root group's first child is an invisible frame over chOff / chExt", {
+  doc <- generic_doc(list(prim_rect(20, 20, 100, 40), prim_text("Hi", x = 50, y = 30, w = 40, h = 20)))
+  s12_check(doc)
+  expect_equal(count_named(doc, "mermaid:frame"), 1L)
+})
+
+test_that("S12: it holds at several page scales", {
+  for (sc in c(1, 0.5, 0.3)) {
+    doc <- generic_doc(list(prim_rect(20, 20, 100, 40)), max_scale = sc)
+    s12_check(doc, info = as.character(sc))
+  }
+})
+
+test_that("S12: it holds when the content does not start at the viewBox corner", {
+  doc <- generic_doc(list(prim_rect(100, 60, 50, 30)), viewBox = c(50, 40, 200, 100))
+  s12_check(doc)
+  doc2 <- generic_doc(list(prim_rect(100, 60, 50, 30)), viewBox = c(-20, -30, 300, 150), max_scale = 0.5)
+  s12_check(doc2)
+})
+
+test_that("S12: nested groups get no frame, and the frame comes before everything else", {
+  doc <- generic_doc(c(in_g(list(prim_rect(20, 20, 40, 30), prim_rect(70, 20, 40, 30)), n = 3, cls = "pair"),
+                       list(prim_rect(20, 70, 100, 20))))
+  expect_gt(length(xfind(doc, "//wpg:grpSp")), 0L)
+  expect_equal(count_named(doc, "mermaid:frame"), 1L)
+  kids <- xml2::xml_children(root_group(doc))
+  names <- purrr::map_chr(as.list(kids), xml2::xml_name)
+  first_shape <- kids[match(TRUE, names %in% c("wsp", "grpSp"))]
+  expect_equal(shape_name(first_shape[[1]]), "mermaid:frame")
+})
+
+test_that("S12: the frame takes a shape id, counted in next_id; the scene has no row for it", {
+  r <- generic_render(list(prim_rect(20, 20, 100, 40)))
+  res <- build_diagram_xml(r, start_id = 10L)
+  doc <- dml_doc(res$xml)
+  ids <- all_ids(doc)
+  expect_equal(ids, c(10L, 11L, 12L))
+  expect_equal(as.integer(xattr(xfirst(s12_frame(doc), "./wps:cNvPr"), "id")), 11L)
+  expect_equal(res$next_id, 13L)
+  expect_false(any(grepl("frame", build_scene(r)$items$name)))
+  expect_equal(nrow(build_scene(r)$items), 1L)
+})
+
+# -- S13. A cylinder's label sits where Mermaid put it ---------------------------------
+#
+# Box 20..120 x 20..100 (w 100, h 80); the label 40 x 16 at x 50, top `ty`.
+# can with a cap of ry 5: adj = round(200000 * 5 / 100) = 10000, y1 = 100 *
+# 10000 / 200000 = 5, text rectangle offsets (top, bottom) = (10, 5).
+#   centre  ty 52: t 32, b 32: net = (32-10) - (32-5) = -5: insets t 0, b 5
+#   top     ty 34: t 14: tIns 4;  ty 24: t 4: tIns max(0, 4-10) = 0
+#   bottom  ty 70: b 100-86 = 14: bIns 14 - 5 = 9
+# can with no cap (default adj 25000): y1 = 80 * 25000 / 200000 = 10, offsets
+# (20, 10); centre: net = (32-20) - (32-10) = -10: b 10.
+# flowChartMagneticDisk: offsets (80/3, 80/6) = (26.667, 13.333)
+#   centre  ty 52: net = (32-26.667) - (32-13.333) = -13.333: b 13.333
+#   top     ty 48: t 28: tIns 1.333
+#   bottom  ty 70: b 14: bIns 0.667
+
+can_cap <- function() {
+  prim_path(paste("M20,25 a50,5 0 0,0 100,0 a50,5 0 0,0 -100,0 l0,70",
+                  "a50,5 0 0,0 100,0 l0,-70"), bbox = c(20, 20, 100, 80))
+}
+plain_box <- function() prim_path("M20,20 L120,20 L120,100 L20,100 Z")
+
+s13_render <- function(shape, prim, ty) {
+  dom <- "flowchart-X-0"
+  anc <- anc_node(dom, id = "X")
+  prim$anc <- anc
+  txt <- prim_text("Label", x = 50, y = ty, w = 40, h = 16, anc = anc_label(anc))
+  mini_render(list(prim, txt), viewBox = c(0, 0, 140, 120),
+              db = mini_db(list(db_node("X", shape = shape, dom_id = dom, label = "Label"))))
+}
+s13_insets <- function(shape, prim, ty) {
+  items <- build_scene(s13_render(shape, prim, ty))$items
+  expect_equal(items$prst[items$kind == "shape"][[1]], if (grepl("cyl|disk", shape) && shape != "cyl") "flowChartMagneticDisk" else "can")
+  items$text[has_text(items)][[1]]$insets
+}
+
+test_that("S13: can with a cap: vertical insets are measured from the text rectangle", {
+  for (s in c("cyl", "cylinder", "db", "database")) {
+    expect_near(s13_insets(s, can_cap(), 52)[c(2, 4)], c(0, 5), tol = 0.01, info = s)
+    expect_near(s13_insets(s, can_cap(), 34)[c(2, 4)], c(4, 0), tol = 0.01, info = s)
+    expect_near(s13_insets(s, can_cap(), 24)[c(2, 4)], c(0, 0), tol = 0.01, info = s)
+    expect_near(s13_insets(s, can_cap(), 70)[c(2, 4)], c(0, 9), tol = 0.01, info = s)
+  }
+})
+
+test_that("S13: can's adj is written from the drawn cap's ry (5 on 100 wide: 10000)", {
+  items <- build_scene(s13_render("cylinder", can_cap(), 52))$items
+  expect_equal(unname(items$adj[[which(items$kind == "shape")[[1]]]]["adj"]), 10000)
+  doc <- dml_doc(build_diagram_xml(s13_render("cylinder", can_cap(), 52))$xml)
+  expect_equal(unname(shape_adj(shape_named(doc, node_name("X")))["adj"]), 10000)
+})
+
+test_that("S13: the top and bottom insets reach the XML in EMU", {
+  doc <- dml_doc(build_diagram_xml(s13_render("cylinder", can_cap(), 34))$xml)
+  bp <- body_pr(shape_named(doc, node_name("X")))
+  expect_equal(as.numeric(bp[["tIns"]]), 4 * 9525, tolerance = 0.01)
+  expect_true(as.numeric(bp[["bIns"]]) == 0)
+})
+
+test_that("S13: can with no cap keeps the default adj and its offsets", {
+  items <- build_scene(s13_render("cylinder", plain_box(), 52))$items
+  expect_equal(length(items$adj[[which(items$kind == "shape")[[1]]]]), 0L)
+  expect_near(items$text[has_text(items)][[1]]$insets[c(2, 4)], c(0, 10), tol = 0.01)
+})
+
+test_that("S13: flowChartMagneticDisk: offsets h/3 and h/6", {
+  for (s in c("lin-cyl", "disk")) {
+    expect_near(s13_insets(s, plain_box(), 52)[c(2, 4)], c(0, 40 / 3), tol = 0.01, info = s)
+    expect_near(s13_insets(s, plain_box(), 48)[c(2, 4)], c(4 / 3, 0), tol = 0.01, info = s)
+    expect_near(s13_insets(s, plain_box(), 70)[c(2, 4)], c(0, 2 / 3), tol = 0.01, info = s)
+  }
+})

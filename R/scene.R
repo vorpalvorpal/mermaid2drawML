@@ -81,8 +81,12 @@
 #                   it in the item's own box, rotation and flips.
 #   fill_pattern
 #              chr  a DrawingML preset pattern (ltUpDiag, ltDnDiag, ltHorz,
-#                   ltVert) drawn in the fill colour over nothing, or NA for a
-#                   plain fill: Mermaid's hand-drawn hatching
+#                   ltVert, or the dark ones dkUpDiag, dkDnDiag, dkHorz, dkVert)
+#                   drawn in the fill colour, or NA for a plain fill:
+#                   Mermaid's hand-drawn hatching, chosen by how much of the
+#                   area the strokes cover (hatch_style(), R/semantics.R)
+#   fill_bg    chr  "RRGGBB": the pattern's background colour, NA for a
+#                   transparent one
 #   href       chr  the web or mail link of the item's nearest <a> ancestor,
 #                   NA for none
 #   png        list the picture's PNG bytes (raw) for an "image", else NULL
@@ -131,7 +135,11 @@
 #                   closed paths; NA for groups and free text. Only an item
 #                   with closed FALSE, no fill and no text is written as a
 #                   connector (wps:cNvCnPr); a filled open path is a shape.
-#   dash       list numeric dash array in root px, NULL for a solid line
+#   dash       list numeric dash array in root px (dash, gap, dash, gap, ...),
+#                   NULL for a solid line
+#   cap        chr  "butt" | "round" | "square": the stroke's line cap
+#   join       chr  "miter" | "round" | "bevel": the stroke's line join
+#   miter_limit dbl the miter join's limit (4 when the prim gives none)
 #   text       list NULL when the item has no text. Otherwise a list:
 #                   rows      list of tibbles, one per paragraph (Mermaid's own
 #                             text rows), one row per run, columns t (chr),
@@ -368,6 +376,7 @@ scene_unsupported <- function(prims) {
   path = list(NULL), freeform = FALSE, closed = NA, dash = list(NULL), text = list(NULL),
   head_len = NA_real_, head_w = NA_real_, tail_len = NA_real_, tail_w = NA_real_,
   fill_grad = list(NULL), stroke_grad = list(NULL), fill_pattern = NA_character_,
+  fill_bg = NA_character_, cap = "butt", join = "miter", miter_limit = 4,
   href = NA_character_, png = list(NULL)
 )
 
@@ -447,6 +456,7 @@ new_piece <- function(p, kind, box, rot = 0, prst = NA_character_,
     head = paint$head, tail = paint$tail, label = label,
     flip_h = flip_h, flip_v = flip_v, adj = list(adj), path = list(path),
     closed = closed, dash = list(paint$dash), text = list(text),
+    cap = paint$cap, join = paint$join, miter_limit = paint$miter_limit,
     href = anc_href(p$anc), png = list(png),
     html = isTRUE(p$html), corner_r = corner_r,
     id = as.character(p$id %||% ""), cls = as.character(p$cls %||% ""),
@@ -512,8 +522,25 @@ prim_matrix <- function(p) {
 
 no_paint <- function() {
   list(fill = NA_character_, fill_a = 0, fill_grad = NULL, stroke = NA_character_,
-       stroke_a = 0, stroke_grad = NULL, stroke_w = 0, dash = NULL, head = "none",
-       tail = "none")
+       stroke_a = 0, stroke_grad = NULL, stroke_w = 0, dash = NULL, cap = "butt",
+       join = "miter", miter_limit = 4, head = "none", tail = "none")
+}
+
+# The bridge's line cap, join and miter limit, each with the value SVG gives
+# when nothing sets it.
+prim_cap <- function(x) {
+  cap <- json_word(x)
+  if (isTRUE(cap %in% c("round", "square"))) cap else "butt"
+}
+
+prim_join <- function(x) {
+  join <- json_word(x)
+  if (isTRUE(join %in% c("round", "bevel"))) join else "miter"
+}
+
+prim_miter_limit <- function(x) {
+  lim <- prim_number(x, 4)
+  if (is.finite(lim) && lim >= 1) lim else 4
 }
 
 prim_paint <- function(p) {
@@ -529,6 +556,9 @@ prim_paint <- function(p) {
     stroke_grad = if (stroked) prim_gradient(p$stroke_grad),
     stroke_w = if (stroked) prim_number(p$stroke_w, 1) else 0,
     dash = if (stroked && length(p$dash) > 0L) as.numeric(unlist(p$dash)) else NULL,
+    cap = if (stroked) prim_cap(p$cap) else "butt",
+    join = if (stroked) prim_join(p$join) else "miter",
+    miter_limit = if (stroked) prim_miter_limit(p$miter_limit) else 4,
     head = line_end_kind(p$marker_start),
     tail = line_end_kind(p$marker_end)
   )
@@ -881,7 +911,8 @@ scope_key <- function(scope) ifelse(is.na(scope), -1L, scope)
 # An edge with a marker keeps its exact stroke, so no rule folds it.
 no_marker <- function(p) is.na(p$marker_start) & is.na(p$marker_end)
 
-# Mermaid paints an edge label's background on its div, span and p: one box.
+# Mermaid paints an edge label's background on its div, span and p, boxes
+# that coincide: one box, the "over" composite of them in paint order.
 collapse_html_boxes <- function(p) {
   n <- nrow(p)
   if (n < 2L) return(p)
@@ -892,10 +923,36 @@ collapse_html_boxes <- function(p) {
   same <- same_box(b[cur, , drop = FALSE], b[prev, , drop = FALSE])
   joins <- c(FALSE, is_box[cur] & is_box[prev] & p$i[cur] == p$i[prev] + 1L & same)
   run <- cumsum(!joins)
-  composite <- stats::ave(p$fill_a, run, FUN = function(a) 1 - prod(1 - a))
-  p$fill_a <- ifelse(is_box, composite, p$fill_a)
+  folded <- which(is_box & (stats::ave(run, run, FUN = length) > 1L))
+  layers <- split(folded, run[folded])
+  composites <- purrr::map(layers, function(rows) over_composite(p$fill[rows], p$fill_a[rows]))
+  top <- as.integer(names(composites))
+  first <- match(top, run)
+  p$fill[first] <- purrr::map_chr(composites, "color")
+  p$fill_a[first] <- purrr::map_dbl(composites, "alpha")
   p[!joins, ]
 }
+
+#' The colour and alpha of translucent layers painted one over the next, in
+#' paint order: alpha 1 - prod(1 - a), the colour the alpha-weighted mean
+#' @param color Character, "RRGGBB" (NA: nothing painted).
+#' @return list(color, alpha).
+#' @noRd
+over_composite <- function(color, alpha) {
+  alpha <- ifelse(is.na(color), 0, alpha)
+  rgb <- purrr::map(ifelse(is.na(color), "000000", color), hex_channels)
+  stacked <- purrr::reduce(seq_along(alpha), function(acc, i) {
+    list(premult = rgb[[i]] * alpha[[i]] + acc$premult * (1 - alpha[[i]]),
+         alpha = alpha[[i]] + acc$alpha * (1 - alpha[[i]]))
+  }, .init = list(premult = c(0, 0, 0), alpha = 0))
+  if (stacked$alpha <= 0) return(list(color = color[[1]], alpha = 0))
+  list(color = paste(sprintf("%02X", as.integer(round(stacked$premult / stacked$alpha))),
+                     collapse = ""),
+       alpha = stacked$alpha)
+}
+
+# The three channels, 0-255, of a colour "RRGGBB".
+hex_channels <- function(hex) strtoi(substring(hex, c(1L, 3L, 5L), c(2L, 4L, 6L)), 16L)
 
 # -- four lines that draw a box -------------------------------------------------
 
@@ -1058,7 +1115,10 @@ paint_from <- function(pieces, f, k) {
     stroke = pieces$stroke[k], stroke_a = if (is.na(k)) 0 else pieces$stroke_a[[k]],
     stroke_w = if (is.na(k)) 0 else pieces$stroke_w[[k]],
     stroke_grad = list(if (!is.na(k)) pieces$stroke_grad[[k]]),
-    dash = list(if (!is.na(k)) pieces$dash[[k]])
+    dash = list(if (!is.na(k)) pieces$dash[[k]]),
+    cap = if (is.na(k)) "butt" else pieces$cap[[k]],
+    join = if (is.na(k)) "miter" else pieces$join[[k]],
+    miter_limit = if (is.na(k)) 4 else pieces$miter_limit[[k]]
   )
 }
 

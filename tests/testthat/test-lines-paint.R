@@ -556,12 +556,14 @@ test_that("L6: Mermaid's default (4 px strokes 5.2 px apart: c = 0.77, m = 0.54)
   expect_true(is.na(patt$bg_alpha))     # opaque
 })
 
-test_that("L6: rough.js's doubled lines (closer than half the stroke) count as one", {
-  # the second stroke 0.9 px from the first (< 4 / 2): spacing is still 5.2
+test_that("L6: rough.js's doubled lines (closer than half the stroke) count as one, and widen it", {
+  # the second stroke 0.9 px from the first (< 4 / 2): the pitch is still 5.2,
+  # and the pair covers 4 + 0.9: c = 4.9 / 5.2 = 0.9423; m = 0.8846;
+  # #1F1F1F: 31 * 0.8846 + 255 * 0.1154 = 56.85 -> 57 = 39
   it <- dense_item(gap = 5.2, sw = 4, offset = 0.9)
   expect_equal(it$fill_pattern, "dkUpDiag")
-  expect_equal(it$fill_bg, "868686")
-  # c = 0.4 doubled: still the dark pattern with nothing behind it
+  expect_equal(it$fill_bg, "393939")
+  # 4.9 / 10 = 0.49: still the dark pattern with nothing behind it
   it2 <- dense_item(gap = 10, sw = 4, offset = 0.9)
   expect_equal(it2$fill_pattern, "dkUpDiag")
   expect_true(is.na(it2$fill_bg))

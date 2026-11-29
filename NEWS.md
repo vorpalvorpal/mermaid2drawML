@@ -33,6 +33,30 @@ with an error until the installed Node.js packages match the pinned ones.
   the box is written wider, about the same centre or right edge, instead of
   letting the text drift to the right.
 
+* Dashed lines keep Mermaid's own dash lengths (they were Word's nearest
+  preset, which could be several times too long on a shrunk diagram), and
+  lines keep their round or square ends.
+
+* Corners keep their join: thick square borders are no longer rounded at the
+  outer corners.
+
+* A two-colour gradient now blends as it does in the browser (Word blended it
+  differently).
+
+* The class diagram's dependency arrow is a filled barb, as in Mermaid.
+
+* Text is as wide as Mermaid's at any page scale. Word takes font sizes in
+  half points, so on a shrunk diagram labels came out several per cent
+  narrower; the size is now the nearest half point and letter spacing makes up
+  the difference.
+
+* The hand-drawn look's hatching follows how dense it is: a dense hatch is no
+  longer almost white under light text.
+
+* Edge label backgrounds are no longer made nearly opaque by a transparent box
+  around the label, and a see-through gradient that is one colour is painted
+  beneath the shapes beside it, as other see-through gradients are.
+
 * Text squeezed or stretched by Mermaid to a fixed length, such as the C4
   `<<person>>` labels, is written with the same letter spacing, so it is as
   wide as in the browser.

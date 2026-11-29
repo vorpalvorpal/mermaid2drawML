@@ -128,11 +128,12 @@ parent_rows <- function(depth) {
 # was drawn over. Its colours are seen over white (R/emit.R), and it is
 # painted beneath its siblings instead, so that what it covered stays seen.
 
-#' Whether Word paints this fill or line as a gradient with a stop the SVG
-#' drew see-through
+#' Whether this fill or line is a gradient with a stop the SVG drew
+#' see-through (however it is written: a gradient of one colour is written
+#' solid, and is as see-through)
 #' @noRd
 see_through_paint <- function(color, grad, pattern = NA_character_) {
-  paint_kind(color, grad, pattern) %in% c("linear", "radial") && any(grad$stops$alpha < 1)
+  !is.na(color) && is.na(pattern) && !is.null(grad) && any(grad$stops$alpha < 1)
 }
 
 see_through_items <- function(items) {

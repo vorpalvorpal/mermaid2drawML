@@ -306,35 +306,49 @@ dml_grad_fill <- function(stops, ang = NULL, fill_to_rect = NULL) {
           .children = c(xml_tag("a:gsLst", .children = gs), shade))
 }
 
-#' a:pattFill of preset `prst` in colour `hex`, with nothing behind it: the
-#' schema needs no a:bgClr, but Word reads one, so it is a white of alpha 0
+#' a:pattFill of preset `prst` in colour `hex`, over the colour `bg` or, when
+#' that is NA, over nothing: the schema needs no a:bgClr, but Word reads one,
+#' so it is a white of alpha 0
 #' @noRd
-dml_patt_fill <- function(prst, hex, alpha = 1) {
+dml_patt_fill <- function(prst, hex, alpha = 1, bg = NA_character_) {
   xml_tag("a:pattFill", prst = prst, .children = c(
     xml_tag("a:fgClr", .children = dml_srgb(hex, alpha)),
-    xml_tag("a:bgClr", .children = dml_srgb("FFFFFF", 0))
+    xml_tag("a:bgClr", .children = if (is.na(bg)) dml_srgb("FFFFFF", 0) else dml_srgb(bg))
   ))
 }
 
-#' a:ln: width in EMU, paint, preset dash, line ends
+#' a:ln: width in EMU, paint, dash, cap, join, line ends
 #'
 #' @param paint The line's fill element (dml_fill(), dml_grad_fill()), or
 #'   NULL for no line.
-#' @param dash A DrawingML preset dash name, or NA for solid.
+#' @param dash A tibble of `d` and `sp` (100000ths of the line width), one
+#'   row per dash and gap, written as a:custDash; NULL for solid.
+#' @param cap "butt" (Word's own, written as nothing), "round" or "square".
+#' @param join "miter", "round" or "bevel"; a miter takes `miter_limit`.
 #' @param head,tail Line-end types; "none" writes no end.
 #' @param head_size,tail_size Each end's size classes c(w, len), "sm" |
 #'   "med" | "lg".
 #' @noRd
-dml_ln <- function(width, paint, dash = NA, head = "none", tail = "none",
+dml_ln <- function(width, paint, dash = NULL, cap = "butt", join = "miter",
+                   miter_limit = 4, head = "none", tail = "none",
                    head_size = c(w = "med", len = "med"),
                    tail_size = c(w = "med", len = "med")) {
   if (is.null(paint)) return(xml_tag("a:ln", .children = xml_tag("a:noFill")))
   line_end <- function(tag, type, size) {
     if (!identical(type, "none")) xml_tag(tag, type = type, w = size[["w"]], len = size[["len"]])
   }
-  xml_tag("a:ln", w = width, .children = c(
+  cap_attr <- c(round = "rnd", square = "sq")[cap]
+  xml_tag("a:ln", w = width, cap = unname(cap_attr), .children = c(
     paint,
-    if (!is.na(dash)) xml_tag("a:prstDash", val = dash),
+    if (!is.null(dash) && nrow(dash) > 0L) {
+      xml_tag("a:custDash", .children = purrr::map2_chr(dash$d, dash$sp, function(d, sp) {
+        xml_tag("a:ds", d = d, sp = sp)
+      }))
+    },
+    switch(join,
+           round = xml_tag("a:round"),
+           bevel = xml_tag("a:bevel"),
+           xml_tag("a:miter", lim = round(miter_limit * 100000))),
     line_end("a:headEnd", head, head_size),
     line_end("a:tailEnd", tail, tail_size)
   ))

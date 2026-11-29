@@ -334,15 +334,36 @@ picture_xml <- function(it, items, origin, ctx) {
 # Item kinds with markup of their own; every other kind is a wps:wsp.
 .item_writers <- list(group = group_xml, image = picture_xml)
 
-# A preset from the ratio of the first dash to the stroke width: up to 1.5
-# dotted, 3.5 short dashes, 6 dashes, longer ones long dashes.
-.dash_presets <- tibble::tibble(upto = c(1.5, 3.5, 6, Inf),
-                                prst = c("sysDot", "sysDash", "dash", "lgDash"))
+# Word draws a custom dash in 100000ths of the line's written width.
+.dash_unit <- 100000
+# No dash or gap is written shorter than this.
+.dash_min <- 1000
 
-dash_preset <- function(dash, stroke_w) {
-  if (length(dash) == 0L || !any(dash > 0) || !isTRUE(stroke_w > 0)) return(NA_character_)
-  ratio <- dash[[1]] / stroke_w
-  .dash_presets$prst[[findInterval(ratio, .dash_presets$upto, left.open = TRUE) + 1L]]
+#' The a:custDash of a dashed item: a tibble of `d` and `sp`, one row per
+#' dash and gap, in 100000ths of the written line width; NULL for a solid
+#' line
+#'
+#' Mermaid's dash lengths are kept: each px is `scale` EMU, whatever the line
+#' is lifted to. A dash array of odd length is taken twice over. With round
+#' caps Word's dash is the visible one, caps included, so the caps are added
+#' to it and taken from the gap; when they close a gap the line is solid.
+#' @param dash Dash array, root px (dash, gap, dash, gap, ...).
+#' @param cap "butt", "round" or "square".
+#' @param w_px The stroke width, px.
+#' @param line_w The written width, EMU.
+#' @param scale EMU per px.
+#' @noRd
+custom_dash <- function(dash, cap, w_px, line_w, scale) {
+  dash <- pmax(0, as.numeric(dash))
+  if (length(dash) == 0L || !any(dash > 0) || !isTRUE(line_w > 0)) return(NULL)
+  if (length(dash) %% 2L == 1L) dash <- rep(dash, 2L)
+  dashes <- dash[c(TRUE, FALSE)] * scale
+  gaps <- dash[c(FALSE, TRUE)] * scale
+  cap_w <- if (identical(cap, "round")) w_px * scale else 0
+  d <- (dashes + cap_w) / line_w * .dash_unit
+  sp <- (gaps - cap_w) / line_w * .dash_unit
+  if (any(sp <= 0)) return(NULL)
+  tibble::tibble(d = pmax(.dash_min, round(d)), sp = pmax(.dash_min, round(sp)))
 }
 
 #' The geometry element of a drawn item: its preset, its outline in EMU
@@ -424,10 +445,12 @@ shape_xml <- function(it, items, origin, ctx) {
              rot = it$rot, flip_h = it$flip_h, flip_v = it$flip_v),
     geometry_xml(it, w, h, s),
     paint_xml(if (free_text) NA_character_ else it$fill, it$fill_a, it$fill_grad,
-              it$fill_pattern, frame),
+              it$fill_pattern, frame, bg = if (!free_text) it$fill_bg),
     dml_ln(line_w,
            if (stroked) paint_xml(it$stroke, it$stroke_a, it$stroke_grad, NA_character_, frame),
-           dash = dash_preset(it$dash, it$stroke_w), head = it$head, tail = it$tail,
+           dash = custom_dash(it$dash, it$cap, it$stroke_w, line_w, s),
+           cap = it$cap, join = it$join, miter_limit = it$miter_limit,
+           head = it$head, tail = it$tail,
            head_size = end_sizes(it$head_len, it$head_w, s, line_w),
            tail_size = end_sizes(it$tail_len, it$tail_w, s, line_w))
   )
@@ -467,9 +490,10 @@ one_colour <- function(stops) {
 #' The fill element of a fill or stroke
 #' @param frame list(box = c(x, y, w, h), rot, flip_h, flip_v) in root px:
 #'   the item a gradient is expressed in.
+#' @param bg The background colour of a pattern, "RRGGBB", NA for none.
 #' @noRd
-paint_xml <- function(color, alpha, grad, pattern, frame) {
-  paint <- list(color = color, alpha = alpha, grad = grad, pattern = pattern)
+paint_xml <- function(color, alpha, grad, pattern, frame, bg = NA_character_) {
+  paint <- list(color = color, alpha = alpha, grad = grad, pattern = pattern, bg = bg %||% NA_character_)
   .paint_writers[[paint_kind(color, grad, pattern)]](paint, frame)
 }
 
@@ -480,7 +504,7 @@ paint_xml <- function(color, alpha, grad, pattern, frame) {
     s <- paint$grad$stops
     if (is.null(s)) dml_fill(paint$color, paint$alpha) else dml_fill(s$color[[1]], s$alpha[[1]])
   },
-  pattern = function(paint, frame) dml_patt_fill(paint$pattern, paint$color, paint$alpha),
+  pattern = function(paint, frame) dml_patt_fill(paint$pattern, paint$color, paint$alpha, paint$bg),
   linear = function(paint, frame) {
     g <- linear_in_frame(paint$grad, frame)
     dml_grad_fill(g$stops, ang = g$ang)
@@ -524,7 +548,7 @@ linear_in_frame <- function(g, frame) {
   along <- sum(p1 * u) + g$stops$o * len
   share <- if (extent > 0) (along - min(proj)) / extent else g$stops$o
   ang <- round((atan2(u[[2]], u[[1]]) * 180 / pi) %% 360 * 60000) %% 21600000
-  list(ang = ang, stops = grad_stops(g$stops, pmin(1, pmax(0, share))))
+  list(ang = ang, stops = with_middle_stop(grad_stops(g$stops, pmin(1, pmax(0, share)))))
 }
 
 #' A radial gradient in an item's frame: its centre as a:fillToRect insets
@@ -548,6 +572,19 @@ grad_stops <- function(stops, share) {
   vctrs::new_data_frame(list(pos = share * 100000,
                              color = over_white(stops$color, stops$alpha),
                              alpha = rep(1, nrow(stops))))
+}
+
+# Word blends exactly two stops in linear light, and three or more in sRGB as
+# the browser does: two stops get a third between them, at the mean position,
+# in the mean of the two written colours.
+with_middle_stop <- function(stops) {
+  if (nrow(stops) != 2L) return(stops)
+  mean_channels <- floor(rowMeans(cbind(hex_channels(stops$color[[1]]),
+                                        hex_channels(stops$color[[2]]))) + 0.5)
+  middle <- vctrs::new_data_frame(list(
+    pos = mean(stops$pos), color = paste(sprintf("%02X", as.integer(mean_channels)), collapse = ""),
+    alpha = 1))
+  vctrs::vec_rbind(stops[1, ], middle, stops[2, ])
 }
 
 #' Colours "RRGGBB" of alpha `alpha` as they look over white: c * a + 255 *

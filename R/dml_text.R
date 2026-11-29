@@ -40,12 +40,17 @@ run_fonts <- function(runs, override = NULL) {
 
 #' w:sz for text of `size` px drawn at `scale` EMU per px
 #'
-#' Rounded down (with a tolerance so that an exact 24 stays 24), since text
-#' larger than the browser measured would eat the slack in tight shapes; at
-#' least 2, Word's smallest size.
+#' Rounded to the nearest half point (a tie, to within a tolerance, rounds
+#' down); at least 2, Word's smallest size. What the rounding changes of the
+#' row's width is made up with character spacing (spacing_twips()).
 #' @noRd
 half_points <- function(size, scale, font_scale = 1) {
-  pmax(2L, as.integer(floor(size * scale / .emu_per_half_pt * font_scale + 1e-6)))
+  pmax(2L, as.integer(ceiling(exact_half_points(size, scale, font_scale) - 0.5 - 1e-6)))
+}
+
+# The size a run would be written at if Word took any size, half points.
+exact_half_points <- function(size, scale, font_scale = 1) {
+  size * scale / .emu_per_half_pt * font_scale
 }
 
 #' One run. `alpha` below 1 adds Word 2010's text fill after the standard
@@ -103,12 +108,37 @@ field_link_runs <- function(runs_xml, url) {
   c(fld("begin"), instr, fld("separate"), runs_xml, fld("end"))
 }
 
-#' The twips of a row's `spacing` column (px per gap): all its runs, and
-#' 0 for a table without the column
+#' The character spacing of each run of a row, twips
+#'
+#' The sum of two parts, rounded once. The first is the row's `spacing`
+#' column (px per gap): the change the browser made to fit a textLength. The
+#' second makes up what rounding the size to a half point does to the row's
+#' width: for a run of exact size e and written size r, the row's width
+#' times (1 - r / e), shared over the row's gaps between characters (all its
+#' runs together). A row whose width is not known, one of a single character,
+#' and one that holds a formula get none of the second part.
+#' @param runs The row's runs.
+#' @param width The row's width, px, NA when unknown.
 #' @noRd
-spacing_twips <- function(runs, style) {
+spacing_twips <- function(runs, width, style) {
   px <- runs[["spacing"]] %||% rep(0, nrow(runs))
-  round(px * twips_per_px(style))
+  browser_part <- px * twips_per_px(style)
+  round(browser_part + width_fit_twips(runs, width, style))
+}
+
+width_fit_twips <- function(runs, width, style) {
+  gaps <- sum(nchar(runs$t)) - 1L
+  maths <- !all(is.na(runs[["math"]] %||% NA_character_))
+  if (is.na(width) || gaps < 1L || maths) return(rep(0, nrow(runs)))
+  exact <- exact_half_points(runs$size, style$scale, style$font_scale)
+  written <- half_points(runs$size, style$scale, style$font_scale)
+  width * twips_per_px(style) * (1 - written / exact) / gaps
+}
+
+# The width of row `i` of a text, px: NA when its box is not known.
+row_width <- function(text, i) {
+  box <- text$row_boxes[[i]]
+  if (length(box) == 4L) box[[3]] else NA_real_
 }
 
 # Twips in a px of the diagram as written: 15 at natural size.
@@ -121,14 +151,15 @@ twips_per_px <- function(style) style$scale / .emu_per_twip * style$font_scale
 #'   spacing.
 #' @param indent The paragraph's c(left, right) indent in twips.
 #' @param href A URL the row's runs link to as a field, or NULL.
+#' @param width The row's width in the browser, px, NA when unknown.
 #' @noRd
-row_xml <- function(runs, line_twips, indent, align, style, href = NULL) {
+row_xml <- function(runs, line_twips, indent, align, style, href = NULL, width = NA_real_) {
   hp <- half_points(runs$size, style$scale, style$font_scale)
   maths <- runs[["math"]] %||% rep(NA_character_, nrow(runs))
   text_xml <- purrr::pmap_chr(
     list(runs$t, runs$bold, runs$italic, runs$underline, runs$color,
          runs$alpha %||% rep(1, nrow(runs)), hp, run_fonts(runs, style$font_family),
-         spacing_twips(runs, style)),
+         spacing_twips(runs, width, style)),
     run_xml
   )
   # A formula is an m:oMath among the runs; one that is the whole row is an
@@ -206,7 +237,7 @@ text_indents <- function(text, body, wrapped, style) {
             pmax(0, round((body[[2]] - right) * per_px - pad)))
     }
   } else matrix(0, n, 2L)
-  v <- purrr::map_dbl(text$rows, function(r) spacing_twips(r, style)[1L] %||% 0)
+  v <- purrr::map_dbl(seq_len(n), function(i) spacing_twips(text$rows[[i]], row_width(text, i), style)[1L] %||% 0)
   v[is.na(v)] <- 0
   total <- placed + cbind(if (centred) pmax(v, 0) else 0, pmax(-v, 0))
   total[total < .min_indent_twips] <- 0
@@ -252,7 +283,8 @@ dml_txbx <- function(text, style, body = NULL, wrapped = FALSE, href = NULL) {
   body <- body %||% c(text$box[[1]], text$box[[1]] + text$box[[3]])
   indents <- text_indents(text, body, wrapped, style)
   paras <- purrr::pmap_chr(
-    list(text$rows, pitch, purrr::array_tree(indents, 1)), row_xml,
+    list(text$rows, pitch, purrr::array_tree(indents, 1),
+         width = purrr::map_dbl(seq_along(text$rows), function(i) row_width(text, i))), row_xml,
     align = text$align, style = style, href = href
   )
   xml_tag("wps:txbx", .children = xml_tag("w:txbxContent", .children = paras))

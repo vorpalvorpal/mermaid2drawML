@@ -200,9 +200,9 @@ test_that("16 px text at natural size is 12 pt (24 half-points), in w:sz and w:s
   expect_true(all(all_szcs(doc) == 24))
 })
 
-test_that("a fractional proportional size rounds down", {
+test_that("a fractional proportional size rounds to the nearest half point, a tie down", {
   # 14.5 px * 9525 / 6350 = 21.75 half-points; 15 px = 22.5
-  expect_equal(all_sz(one_text_doc("x", x = 10, y = 10, w = 40, h = 20, size = 14.5)), 21)
+  expect_equal(all_sz(one_text_doc("x", x = 10, y = 10, w = 40, h = 20, size = 14.5)), 22)
   expect_equal(all_sz(one_text_doc("x", x = 10, y = 10, w = 40, h = 20, size = 15)), 22)
 })
 
