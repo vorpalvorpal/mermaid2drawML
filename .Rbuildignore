@@ -7,3 +7,6 @@
 ^tests/node$
 ^dev$
 ^\.jd$
+^_pkgdown\.yml$
+^docs$
+^pkgdown$

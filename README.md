@@ -11,6 +11,13 @@ and text layout, so the Word drawing matches what you see in a browser,
 including themes, `classDef`, `style` and `linkStyle`. Diagrams go into
 documents through [officer](https://davidgohel.github.io/officer/).
 
+Full documentation is at <https://vorpalvorpal.github.io/mermaid2drawML/>:
+the function reference, a
+[getting-started guide](https://vorpalvorpal.github.io/mermaid2drawML/articles/mermaid2drawml.html),
+the list of
+[known differences from Mermaid](https://vorpalvorpal.github.io/mermaid2drawML/articles/known-differences.html)
+and the [change log](https://vorpalvorpal.github.io/mermaid2drawML/news/).
+
 ## Setup
 
 The package needs Node.js (>= 18) and npm. After installing it, run this
@@ -42,7 +49,7 @@ read_docx() |>
 `mermaid_to_word()` returns the DrawingML XML (`xml`), a table of what was
 drawn (`scene$items`, one row per Word shape), and the hyperlinks and pictures
 the XML refers to (`links`, `images`). The vignette
-[Getting started](vignettes/mermaid2drawml.Rmd)
+[Getting started](https://vorpalvorpal.github.io/mermaid2drawML/articles/mermaid2drawml.html)
 (`vignette("mermaid2drawml")`) covers sizing, fonts, R Markdown, several
 diagrams in one document, handling problems, and building documents yourself.
 
@@ -159,7 +166,7 @@ Word draws some things differently from the browser. The most visible:
 - Line ends Word cannot draw are small shapes grouped with their line.
 - Gradients with transparency are flattened against white.
 
-The vignette [Known differences from Mermaid](vignettes/known-differences.Rmd)
+The vignette [Known differences from Mermaid](https://vorpalvorpal.github.io/mermaid2drawML/articles/known-differences.html)
 (`vignette("known-differences")`) lists them all, with the reason
 for each and what you can do.
 
@@ -169,7 +176,7 @@ Page sizes are A4. The default space for a diagram is A4 portrait with 1 inch
 margins, and a section the package adds (for a landscape diagram or
 `page_margins_in`) is A4. For another page, such as Letter, pass
 `page_width_in` and `page_height_in`. The
-[Getting started](vignettes/mermaid2drawml.Rmd#fitting-the-page) vignette has
+[Getting started](https://vorpalvorpal.github.io/mermaid2drawML/articles/mermaid2drawml.html#fitting-the-page) vignette has
 the details.
 
 ## Not supported or deferred
