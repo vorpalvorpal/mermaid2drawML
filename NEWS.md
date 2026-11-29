@@ -2,6 +2,22 @@
 
 Text now sits where Mermaid drew it, with fewer separate text boxes.
 
+After upgrading, run `setup_mermaid2drawml()` again: this version also
+installs the logo icon pack and the tidy-tree layout, and rendering stops
+with an error until the installed Node.js packages match the pinned ones.
+
+* Maths in labels (`$$x^2$$`) is now a Word equation, not flat text: fractions,
+  roots, powers, subscripts, sums, integrals, brackets, matrices, accents and
+  braces keep their shape, and you can edit them in Word. A formula that
+  cannot be converted is written as plain text, with a
+  `mermaid2drawml_unsupported` warning. Word sets a formula wider and taller
+  than the browser, so a text box holding one is written taller, and a text
+  with a formula uses automatic line spacing.
+
+* `logos:` icons (such as `logos:aws-lambda`) are drawn in architecture
+  diagrams, and `layout: tidy-tree` works for mindmaps. Both come from two new
+  Node.js packages, `@iconify-json/logos` and `@mermaid-js/layout-tidy-tree`.
+
 * A label that is too wide for Word's text area in a circle, diamond,
   hexagon, rounded rectangle, parallelogram or trapezoid, but fits the
   figure's box, now stays inside the figure. The figure is written as a

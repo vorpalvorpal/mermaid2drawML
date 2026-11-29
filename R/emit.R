@@ -90,7 +90,10 @@ build_diagram_xml <- function(x, start_id = 1L, page_width_in = NULL,
   items <- scene$items
   left_out <- !isTRUE(embed_images) && any(items$kind == "image")
   if (left_out) items <- without_images(items)
-  warn_unsupported(unique(c(scene$unsupported, if (left_out) "image")))
+  settled <- settle_math(items)
+  items <- settled$items
+  warn_unsupported(unique(c(scene$unsupported, if (left_out) "image",
+                            if (settled$broken) "math")))
 
   vb <- scene$viewbox
   scale <- diagram_scale(vb, page_width_in, page_height_in, max_scale)
@@ -112,7 +115,8 @@ build_diagram_xml <- function(x, start_id = 1L, page_width_in = NULL,
   inline <- dml_inline(w, h, group,
                        descr = first_text(alt_text, scene$desc, scene$title) %||% "",
                        title = first_text(scene$title))
-  drawing <- number_ids(dml_paragraph(align, inline, indents = FALSE, namespaces = TRUE),
+  drawing <- number_ids(dml_paragraph(align, inline, indents = FALSE, namespaces = TRUE,
+                                      math = settled$any),
                         start_id)
   c(drawing, list(links = parts$links, images = parts$images))
 }
@@ -366,6 +370,16 @@ shape_role <- function(it) {
 # Whether an item is a free text box written wider and wrapped (X3).
 widened <- function(it) it$kind == "text" && it$text$align %in% c("center", "right")
 
+# Whether an item is a free text box holding a formula. Word's formula can be
+# a quarter taller than the browser's, and a text box shorter than the
+# formula clips it: such a box is written 1.3 times as tall about its centre,
+# and a left-aligned one is widened (to the right) like the others.
+math_box <- function(it) it$kind == "text" && text_has_math(it$text)
+
+# Whether an item's box is written wider than the browser's: widened() ones,
+# which Word wraps, and a left-aligned formula box, which it does not.
+wider <- function(it) widened(it) || math_box(it)
+
 # The box c(x, y, w, h), root px, an item is written in. A free text box is
 # unwrapped, so Word sets its text from the left edge: a centred or right-
 # aligned one is written wider and wrapped, about the same centre or right
@@ -375,12 +389,14 @@ widened <- function(it) it$kind == "text" && it$text$align %in% c("center", "rig
 # along the text's own direction.
 written_box <- function(it, style) {
   box <- c(it$x, it$y, it$w, it$h)
-  if (!widened(it)) return(box)
-  wide <- it$w * text_slack(style$font_family, style$font_scale) * 1.25 + 4
-  back <- if (it$text$align == "right") (wide - it$w) / 2 else 0
+  if (!wider(it)) return(box)
+  wide <- it$w * as.numeric(text_slack(style$font_family, style$font_scale)) * 1.25 + 4
+  tall <- if (math_box(it)) it$h * 1.3 else it$h
+  # the edge that stays: the right one, the left one, else the centre
+  back <- switch(it$text$align, right = (wide - it$w) / 2, left = -(wide - it$w) / 2, 0)
   a <- it$rot * pi / 180
   centre <- c(it$x + it$w / 2, it$y + it$h / 2) - back * c(cos(a), sin(a))
-  c(centre[[1]] - wide / 2, centre[[2]] - it$h / 2, wide, it$h)
+  c(centre[[1]] - wide / 2, centre[[2]] - tall / 2, wide, tall)
 }
 
 # The span c(left, right), across, px, that Word centres an item's text in:

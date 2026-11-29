@@ -194,6 +194,16 @@
 #                             drew the text
 #                   anchor    the bridge's anchor, "start" | "middle" | "end"
 #                   html      lgl, TRUE for foreignObject (HTML) text
+#
+# A text's `rows` are tibbles of runs (t, bold, italic, underline, color,
+# alpha, size, font, family, spacing). A row that holds a formula has one more
+# column, `math` (chr): the formula's MathML (the `<math>` element as the
+# browser held it) for the run that is the formula, NA for an ordinary run.
+# The formula run's `t` is its text content, which is what the row is written
+# as when the MathML cannot be converted. A row (and so a diagram) without
+# maths has no `math` column. A row with a formula is fitted with a wider
+# slack (math_slack()), and its text is written with automatic line spacing,
+# a free text with one in a taller box (R/emit.R).
 # -----------------------------------------------------------------------------
 
 #' Build the scene: what to draw, one row per Word object
@@ -228,12 +238,24 @@ build_scene <- function(render, text_slack = .text_slack$measured) {
 # in a font that replaces the browser's, up to 15 %.
 .text_slack <- list(measured = 1.04, replaced = 1.15)
 
+# Word sets a formula up to 15 % wider than the browser drew it, whatever the
+# font: a row holding one is fitted with at least this (times the font scale).
+.math_slack <- 1.15
+
 #' The slack for text written in `word_font_family` (NULL: the browser's own
 #' font) at `font_scale`
 #' @noRd
 text_slack <- function(word_font_family = NULL, font_scale = 1) {
   base <- if (is.null(word_font_family)) .text_slack$measured else .text_slack$replaced
-  base * (font_scale %||% 1)
+  scale <- font_scale %||% 1
+  structure(base * scale, font_scale = scale)
+}
+
+# The slack for a row that holds a formula: the one in force, or the formula's
+# own when that is wider. `slack` carries its font scale (text_slack()); a bare
+# number is taken at scale 1.
+math_slack <- function(slack) {
+  max(as.numeric(slack), .math_slack * (attr(slack, "font_scale") %||% 1))
 }
 
 # Tags of the prims that are reported but not drawn (<use>, ...). A picture
@@ -739,7 +761,12 @@ text_runs <- function(runs, spacing = 0) {
   field <- function(name, default) {
     purrr::map(runs, function(r) r[[name]] %||% default)
   }
-  tibble::new_tibble(list(
+  # A formula is one run, with the MathML the browser held in `math`; the
+  # column is there only for a row that has one.
+  maths <- if (any(purrr::map_lgl(runs, function(r) is.character(r$math)))) {
+    list(math = purrr::map_chr(field("math", NA_character_), as.character))
+  }
+  tibble::new_tibble(c(list(
     t = as.character(unlist(field("t", ""))),
     bold = purrr::map_lgl(field("bold", FALSE), isTRUE),
     italic = purrr::map_lgl(field("italic", FALSE), isTRUE),
@@ -750,7 +777,7 @@ text_runs <- function(runs, spacing = 0) {
     font = as.character(unlist(field("font", ""))),
     family = as.character(unlist(field("family", ""))),
     spacing = rep(as.numeric(spacing), length.out = length(runs))
-  ), nrow = length(runs))
+  ), maths), nrow = length(runs))
 }
 
 # A bridge row's box c(x, y, w, h), NA when it reports none.
@@ -1313,8 +1340,18 @@ body_span <- function(sbox, insets, gap = 0) {
 # largest, over its rows, of (width + |shift|) times the slack.
 text_need <- function(text, span, slack) {
   shifts <- row_shifts(text, mean(span))
-  max((row_widths(text) + abs(shifts)) * slack)
+  widths <- row_widths(text)
+  maths <- row_has_math(text)
+  # without every row's width there is one width for the whole text
+  if (length(maths) != length(widths)) maths <- any(maths)
+  max((widths + abs(shifts)) * ifelse(maths, math_slack(slack), as.numeric(slack)))
 }
+
+# Whether each row of a text holds a formula, and whether any does.
+row_has_math <- function(text) {
+  purrr::map_lgl(text$rows, function(r) any(!is.na(r[["math"]])))
+}
+text_has_math <- function(text) !is.null(text) && any(row_has_math(text))
 
 # A single text's alignment: centred when it is; else by its anchor, except
 # that a one-row HTML label takes the side it is nearer, since the bridge's

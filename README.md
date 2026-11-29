@@ -20,9 +20,11 @@ once to install the Node.js packages:
 mermaid2drawml::setup_mermaid2drawml()
 ```
 
-The packages include the Font Awesome icon packs Mermaid needs to draw icons.
-If you are upgrading from an earlier version, run `setup_mermaid2drawml()`
-again: without the icon packs, Mermaid draws a placeholder instead of an icon.
+The packages include the Font Awesome and logo icon packs Mermaid needs to
+draw icons, and the tidy-tree layout for mindmaps. If you are upgrading from
+an earlier version, run `setup_mermaid2drawml()` again: without the icon
+packs, Mermaid draws a placeholder instead of an icon, and `layout: tidy-tree`
+is not available.
 Rendering tells you when the installed packages do not match the ones this
 version pins.
 
@@ -99,10 +101,16 @@ Good, with caveats:
   time; if it could not be read, it is left out with a
   `mermaid2drawml_unsupported` warning. `embed_images = FALSE` leaves all
   pictures out.
-- **Icons.** `fa:`, `fas:`, `far:` and `fab:` icons and icon nodes are drawn as
+- **Icons.** `fa:`, `fas:`, `far:`, `fab:` and `logos:` icons and icon nodes are drawn as
   editable shapes named `mermaid:icon:<node id>`. This needs the icon packs
   that `setup_mermaid2drawml()` installs; without them Mermaid draws a
   placeholder.
+- **Maths.** A formula written between `$$` in a label (`$$x^2$$`) becomes a
+  Word equation you can click and edit, with Word's own fractions, roots,
+  powers, sums and matrices. Word sets a formula a little larger than the
+  browser does, so a text box holding one is written taller. A formula Word
+  cannot be given is written as plain text, with a
+  `mermaid2drawml_unsupported` warning.
 - **Hand-drawn look.** Hatching becomes a Word pattern fill in the hatch's
   direction and colour. It is an approximation: Word's pattern, not Mermaid's
   strokes.

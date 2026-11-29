@@ -24,6 +24,9 @@
   "xmlns:w14" = "http://schemas.microsoft.com/office/word/2010/wordml"
 )
 
+# The namespace of Word's equations, declared only when the drawing has one.
+.math_namespace <- c("xmlns:m" = "http://schemas.openxmlformats.org/officeDocument/2006/math")
+
 # ---- generic element ---------------------------------------------------------
 
 # Marks a shape id that R/emit.R numbers once the whole drawing exists. The
@@ -488,11 +491,12 @@ dml_ppr <- function(align, indents = TRUE, line_twips = NA_real_, indent = c(0, 
 }
 
 #' One w:p of `content`; `namespaces = TRUE` declares the drawing namespaces
-#' on it (the holder paragraph is inserted into the document on its own)
+#' on it (the holder paragraph is inserted into the document on its own), and
+#' the equations' too when `math` is TRUE
 #' @noRd
 dml_paragraph <- function(align, content, indents = TRUE, namespaces = FALSE,
-                          line_twips = NA_real_, indent = c(0, 0)) {
-  ns <- if (namespaces) as.list(.dml_namespaces) else list()
+                          line_twips = NA_real_, indent = c(0, 0), math = FALSE) {
+  ns <- if (namespaces) as.list(c(.dml_namespaces, if (math) .math_namespace)) else list()
   rlang::exec(xml_tag, "w:p", !!!ns,
               .children = c(dml_ppr(align, indents, line_twips, indent), content))
 }

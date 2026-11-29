@@ -124,14 +124,48 @@ twips_per_px <- function(style) style$scale / .emu_per_twip * style$font_scale
 #' @noRd
 row_xml <- function(runs, line_twips, indent, align, style, href = NULL) {
   hp <- half_points(runs$size, style$scale, style$font_scale)
-  runs_xml <- purrr::pmap_chr(
+  maths <- runs[["math"]] %||% rep(NA_character_, nrow(runs))
+  text_xml <- purrr::pmap_chr(
     list(runs$t, runs$bold, runs$italic, runs$underline, runs$color,
          runs$alpha %||% rep(1, nrow(runs)), hp, run_fonts(runs, style$font_family),
          spacing_twips(runs, style)),
     run_xml
   )
+  # A formula is an m:oMath among the runs; one that is the whole row is an
+  # m:oMathPara, a paragraph of its own.
+  is_math <- !is.na(maths)
+  runs_xml <- text_xml
+  runs_xml[is_math] <- purrr::pmap_chr(
+    list(maths[is_math], runs$color[is_math], hp[is_math]), equation_xml)
+  if (length(maths) == 1L && !is.na(maths)) {
+    return(dml_paragraph(align, math_para_xml(runs_xml, align),
+                         line_twips = line_twips, indent = indent))
+  }
   dml_paragraph(align, if (is.null(href)) runs_xml else field_link_runs(runs_xml, href),
                 line_twips = line_twips, indent = indent)
+}
+
+#' The run properties of an equation: Cambria Math (the font Word draws
+#' formulas in), then the label's colour and size
+#' @noRd
+equation_rpr <- function(color, hp) {
+  xml_tag("w:rPr", .children = c(
+    xml_tag("w:rFonts", "w:ascii" = "Cambria Math", "w:hAnsi" = "Cambria Math"),
+    if (!is.na(color)) xml_tag("w:color", "w:val" = color),
+    if (!is.na(hp)) c(xml_tag("w:sz", "w:val" = hp), xml_tag("w:szCs", "w:val" = hp))
+  ))
+}
+
+# A formula as m:oMath (settle_math() has already set aside the ones that do not
+# convert).
+equation_xml <- function(mathml, color, hp) {
+  mathml_to_omml(mathml, equation_rpr(color, hp))
+}
+
+# An m:oMath that is the whole paragraph, as m:oMathPara aligned like the text.
+math_para_xml <- function(omath, align) {
+  xml_tag("m:oMathPara", .children = c(
+    xml_tag("m:oMathParaPr", .children = xml_tag("m:jc", "m:val" = align)), omath))
 }
 
 # The least indent, in twips, that is written: Word and the browser place a
@@ -211,7 +245,10 @@ row_pitches <- function(row_boxes, n, style) {
 #' @param href A URL every paragraph links to as a field, or NULL.
 #' @noRd
 dml_txbx <- function(text, style, body = NULL, wrapped = FALSE, href = NULL) {
-  pitch <- row_pitches(text$row_boxes, length(text$rows), style)
+  # Word clips a formula taller than its line, so a text holding one is set
+  # at automatic line spacing, not Mermaid's pitch.
+  pitch <- if (text_has_math(text)) rep(NA_real_, length(text$rows)) else
+    row_pitches(text$row_boxes, length(text$rows), style)
   body <- body %||% c(text$box[[1]], text$box[[1]] + text$box[[3]])
   indents <- text_indents(text, body, wrapped, style)
   paras <- purrr::pmap_chr(

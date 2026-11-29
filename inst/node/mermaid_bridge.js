@@ -18,6 +18,8 @@
 //   bundle once (mermaid.min.js when present), and the zenuml plugin only for
 //   a diagram whose text starts with "zenuml" (after front matter, directives
 //   and comments).
+//   Layouts: ELK (from mermaid-cli) and, when @mermaid-js/layout-tidy-tree is
+//   installed, tidy-tree (imported into the page for a diagram that names it).
 //   Icon packs: every node_modules/@iconify-json/<name> package is registered
 //   with Mermaid before rendering, loaded only when a diagram uses it:
 //   fa6-solid as "fa" and "fas", fa6-regular as "far", fa6-brands as "fab",
@@ -211,6 +213,21 @@ const iconPacksIn = (nm) => {
     .filter((p) => fs.existsSync(p.file));
 };
 
+// An ES module and the relative modules it imports, read from disk:
+// { entry, modules: { <file>: { text, deps: { <specifier>: <file> } } } }.
+// The page is a file:// page, which may not import another file, so the page
+// turns each module into a blob (see pageMain).
+const moduleGraph = (entry) => {
+  const IMPORT = /(?:from\s*|import\()\s*"(\.[^"]+)"/g;
+  const add = (modules, file) => {
+    if (modules[file]) return modules;
+    const text = fs.readFileSync(file, 'utf8');
+    const deps = Object.fromEntries([...text.matchAll(IMPORT)].map((m) => [m[1], path.resolve(path.dirname(file), m[1])]));
+    return Object.values(deps).reduce(add, { ...modules, [file]: { text, deps } });
+  };
+  return { entry, modules: add({}, entry) };
+};
+
 const resolveDeps = (dir) => {
   const nm = path.join(dir, 'node_modules');
   const files = {
@@ -230,7 +247,9 @@ const resolveDeps = (dir) => {
     } catch (e) { throw fail(`cannot load puppeteer from ${nm}: ${e.message}`, 1); }
   })();
   const mermaidVersion = JSON.parse(fs.readFileSync(files.mermaidPkg, 'utf8')).version;
-  return { puppeteer, mermaidVersion, files, iconPacks: iconPacksIn(nm) };
+  // @mermaid-js/layout-tidy-tree: an ES module, imported into the page when a diagram asks for it.
+  const tidyFile = path.join(nm, '@mermaid-js', 'layout-tidy-tree', 'dist', 'mermaid-layout-tidy-tree.core.mjs');
+  return { puppeteer, mermaidVersion, files, iconPacks: iconPacksIn(nm), tidy: fs.existsSync(tidyFile) ? moduleGraph(tidyFile) : null };
 };
 
 // A pack's icons, read once per run, only when some diagram asks for it.
@@ -300,7 +319,9 @@ const renderOnPage = async (page, deps, code, opts) => {
   await page.addScriptTag({ path: deps.files.mermaid });
   if (zen) await page.addScriptTag({ path: deps.files.zenuml });
   const packs = deps.iconPacks.flatMap((p) => p.prefixes.map((prefix) => [prefix, p.name]));
-  const res = await page.evaluate(pageMain, { code, config: opts.config, svgId: SVG_ID, zen, packs, wantSvg: opts.svg });
+  // The tidy-tree layout is loaded only for a diagram that names it (front matter or --config).
+  const tidy = deps.tidy !== null && (/tidy-tree/.test(code) || /tidy-tree/.test(JSON.stringify(opts.config))) ? deps.tidy : null;
+  const res = await page.evaluate(pageMain, { code, config: opts.config, svgId: SVG_ID, zen, packs, tidy, wantSvg: opts.svg });
   if (!res.ok) return res;
   const { ok, type, db, ...rest } = res;
   return { ok, bridge: BRIDGE_VERSION, mermaid: deps.mermaidVersion, type, ...rest, db };
@@ -351,7 +372,7 @@ const main = async (argv, env) => {
 // is defined within it. It knows SVG, CSS and HTML, not diagram types; units
 // come from matching Mermaid's db against element ids.
 
-async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
+async function pageMain({ code, config, svgId, zen, packs, tidy, wantSvg }) {
   const errMessage = (e) => (e && (e.message || e.str)) || String(e);
 
   // -- numbers and matrices (m = [a, b, c, d, e, f]) --
@@ -666,10 +687,15 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
   };
 
   // -- text --
-  const textNodesIn = (el, skipTags) => [...el.childNodes].flatMap((n) => {
+  // With `whole` set, a <math> element is one item (a formula), not its text nodes.
+  const isMath = (n) => n.nodeType === Node.ELEMENT_NODE && n.localName === 'math';
+  const textNodesIn = (el, skipTags, whole = false) => [...el.childNodes].flatMap((n) => {
     if (n.nodeType === Node.TEXT_NODE) return [n];
-    return n.nodeType === Node.ELEMENT_NODE && !skipTags.has(n.tagName.toLowerCase()) ? textNodesIn(n, skipTags) : [];
+    if (whole && isMath(n)) return [n];
+    return n.nodeType === Node.ELEMENT_NODE && !skipTags.has(n.tagName.toLowerCase()) ? textNodesIn(n, skipTags, whole) : [];
   });
+  // The text of an item of textNodesIn: a text node's data, a formula's text.
+  const itemText = (n) => (n.nodeType === Node.TEXT_NODE ? n.data : n.textContent);
   const SVG_TEXT_SKIP = new Set(['title', 'desc']);
   const HTML_TEXT_SKIP = new Set(['svg']); // an icon in a label is not text
   // text-decoration does not inherit and is not carried into a foreignObject,
@@ -700,9 +726,9 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
 
   // Words of a text container: { t, style, box (in the container's local frame), space, ltr }.
   const wordsOf = (el, tc, toLocal) => {
-    const nodes = textNodesIn(el, tc.html ? HTML_TEXT_SKIP : SVG_TEXT_SKIP);
-    const offsets = nodes.reduce((acc, n) => [...acc, acc[acc.length - 1] + n.data.length], [0]);
-    const full = nodes.map((n) => n.data).join('');
+    const nodes = textNodesIn(el, tc.html ? HTML_TEXT_SKIP : SVG_TEXT_SKIP, tc.html);
+    const offsets = nodes.reduce((acc, n) => [...acc, acc[acc.length - 1] + itemText(n).length], [0]);
+    const full = nodes.map(itemText).join('');
     const localBox = (rects) => unionBoxes(rects.map((r) => boxThrough(toLocal, rectBox(r))));
     // The drawn rects of node.data[from, to).
     const rectsOf = (node, from, to) => {
@@ -712,6 +738,16 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
       return [...range.getClientRects()].filter((r) => r.width > 0 || r.height > 0);
     };
     return nodes.flatMap((node, k) => {
+      // A formula is one word: its text, its drawn box, the MathML itself.
+      if (isMath(node)) {
+        const cs = getComputedStyle(node);
+        const r = node.getBoundingClientRect();
+        if (cs.display === 'none' || cs.visibility !== 'visible' || !(r.width > 0 && r.height > 0)) return [];
+        return [{
+          t: node.textContent, style: styleOf(node, tc), box: localBox([r]), ltr: cs.direction === 'ltr', src: node,
+          space: offsets[k] > 0 && /\s/.test(full[offsets[k] - 1]), math: new XMLSerializer().serializeToString(node),
+        }];
+      }
       const parent = node.parentElement;
       const pcs = getComputedStyle(parent);
       if (pcs.display === 'none' || pcs.visibility !== 'visible') return [];
@@ -766,6 +802,12 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
   const mergeRuns = (words) => words.reduce((runs, w, k) => {
     const last = runs[runs.length - 1];
     const sep = k > 0 && needsSpace(words[k - 1], w) ? ' ' : '';
+    // A formula is a run of its own; the space after one goes with the next text.
+    if (w.math !== undefined) {
+      const before = last && sep && last.math === undefined ? [...runs.slice(0, -1), { ...last, t: last.t + sep }] : runs;
+      return [...before, { t: w.t, ...w.style, math: w.math }];
+    }
+    if (last && last.math !== undefined) return [...runs, { t: sep + w.t, ...w.style }];
     if (last && sameStyle(last, w.style)) return [...runs.slice(0, -1), { ...last, t: last.t + sep + w.t }];
     const before = last && sep ? [...runs.slice(0, -1), { ...last, t: last.t + sep }] : runs;
     return [...before, { t: w.t, ...w.style }];
@@ -1062,6 +1104,14 @@ async function pageMain({ code, config, svgId, zen, packs, wantSvg }) {
   await Promise.all(Array.from(document.fonts, (font) => font.load()));
   if (zen) await mermaid.registerExternalDiagrams([zenuml]);
   mermaid.registerLayoutLoaders(elkLayouts);
+  if (tidy !== null) {
+    // Each module becomes a blob whose imports name the blobs of its own imports.
+    const blobs = {};
+    const blobOf = (file) => (blobs[file] ??= URL.createObjectURL(new Blob(
+      [tidy.modules[file].text.replace(/(from\s*|import\()\s*"(\.[^"]+)"/g, (m, pre, spec) => `${pre}"${blobOf(tidy.modules[file].deps[spec])}"`)],
+      { type: 'text/javascript' })));
+    mermaid.registerLayoutLoaders((await import(blobOf(tidy.entry))).default);
+  }
   if (packs.length > 0) mermaid.registerIconPacks(packs.map(([name, pack]) => ({ name, loader: () => globalThis.__m2dIconPack(pack) })));
   mermaid.initialize({ startOnLoad: false, ...config });
   globalThis.__m2dReseed();
