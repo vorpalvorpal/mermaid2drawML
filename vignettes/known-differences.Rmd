@@ -28,10 +28,10 @@ the other 3 are broken examples that Mermaid itself refuses.
 
 ## Text
 
-**Widths are within about 1 % of Mermaid's.** Word kerns the text as the
-browser does. Word takes font sizes in half points, so each size is rounded
-to the nearest half point and character spacing makes up the rest. Why:
-Word. Nothing to do.
+**Widths are within about 1 % of Mermaid's.** The package asks Word to kern
+the text, as the browser does. Word takes font sizes in half points, so each
+size is rounded to the nearest half point and character spacing makes up the
+rest. Why: Word. Nothing to do.
 
 **Another font changes the widths.** With `word_font_family` the text is set
 in a font Mermaid did not measure, so it is wider or narrower than Mermaid
@@ -39,19 +39,27 @@ planned. A label that no longer fits its shape becomes a separate text box,
 grouped with the shape. Why: choice (you asked for the font). Use
 `font_scale` below 1 to make room, or leave `word_font_family` out.
 
+**With `font_scale` above 1, labels can leave their shapes.** The shapes keep
+their size when the text grows. Why: choice. Use `font_scale` of 1 or less, or
+edit the shapes in Word.
+
 **Labels are never re-wrapped.** Each label keeps Mermaid's line breaks,
 one paragraph per line, including where Mermaid wrapped a long label
 itself. If you edit a label in Word, Word does not wrap it again for you.
 Why: choice, so that the drawing matches Mermaid's.
 
-**Emoji and some symbols may change.** A heart or another symbol that the
-browser drew as a plain text glyph may come out in Word as a colour emoji.
-Why: Word picks its own font for these characters. Nothing to do.
-
 **Text that Mermaid cut off is shown whole.** Where the browser clips text at
-its frame, Word shows all of it. Examples: ZenUML comments, and a Gantt chart
-cut off by `useWidth`. Why: choice; the package draws each text whole.
-Shorten the text, or give the chart more room in Mermaid.
+its frame, Word shows all of it, because the package ignores clip paths. In
+the Mermaid documentation this shows on long ZenUML comments, and on a Gantt
+chart narrower than its labels. Why: choice; the package draws each text
+whole. Shorten the text, or give the diagram more room in Mermaid.
+
+**Some symbols come out as colour emoji.** A character that has both a text
+form and an emoji form (a heart, a tick, a warning sign) can be a plain glyph
+in the browser and a colour emoji in Word, or the other way round. Why: Word
+and the browser each choose their own fallback font for a character the
+label's font lacks. Nothing to do from the package; in Word you can set the
+character in a font that has it.
 
 **Text on a diagram scaled far down is small.** A diagram too large for the
 page is shrunk, and its text shrinks with it. When most of the text comes out
@@ -85,19 +93,15 @@ drawn with the same outline as custom geometry, with the label inside. It
 looks the same and you can still click it and edit the label. Why: Word.
 
 **A label wider than its figure is a separate text box.** It sits over the
-shape and is grouped with it. Move the group, not the shape, to keep them
-together. Why: Word would otherwise widen the shape to fit the text.
+shape and is grouped with it. Moving the shape alone leaves the text behind; move the
+group, which moves both. Why: Word would otherwise widen the shape to fit the
+text.
 
-**Some presets look a little different, and are kept.** These Word presets
-differ slightly from Mermaid's figure, but show the same thing:
-
-- paper tape: Word's own wave;
-- document: Word's own wave along the bottom;
-- manual input;
-- internal storage: the inner lines sit further in;
-- cloud: different bumps.
-
-Why: choice, as the preset is easier to work with in Word.
+**A few presets look a little different.** Word draws these presets its own
+way, and they are kept because they show the same figure: the paper tape
+(Word's wave is not Mermaid's), the document, the manual input, the internal
+storage (Word's inner lines sit further in) and the cloud (different bumps).
+Why: Word. If the exact outline matters, use another shape in the diagram.
 
 ## Lines and arrowheads
 
@@ -114,8 +118,11 @@ line end under 4 pt. Why: Word. Use a larger page or split the diagram.
 **Some line ends are small shapes.** Where Word has no line end for
 Mermaid's marker (crow's feet, hollow triangles and diamonds, crosses,
 sequence numbers, a circle or diamond larger than Word's largest end), the
-marker is drawn as small shapes grouped with its line. If you move the line
-on its own, the marker stays behind; move the group. Why: Word.
+marker is drawn as small shapes grouped with its line. A marker with a fixed
+angle, or one on a line of no length (the arrow of a sequence diagram's
+control participant), is drawn this way too, because a Word line end always
+follows its line. If you move the line on its own, the marker stays behind;
+move the group. Why: Word.
 
 **Thin lines are thicker.** No line is drawn thinner than `min_stroke_pt`
 (0.75 pt by default), so that it stays visible. On a diagram scaled down,
@@ -160,14 +167,14 @@ that Mermaid puts in a label. Mermaid's `forceLegacyMathML` option has KaTeX
 draw the formula as HTML instead, which is not converted to an equation.
 Why: choice. Leave the option out.
 
+**Row breaks in `cases` and matrices need four backslashes.** In a diagram,
+write `\\\\` between rows where LaTeX has `\\`. With two, the rows run
+together on one line, in the browser as in Word. Why: Mermaid; its Markdown
+step halves the backslashes before KaTeX sees them.
+
 **A formula that cannot be converted is plain text.** You get a
 `mermaid2drawml_unsupported` warning naming `"math"`. Why: choice, so that
 the text is not lost.
-
-**Row breaks need four backslashes.** This is Mermaid's own quirk: a `\\`
-row break in `cases` or a matrix must be written `\\\\` in the diagram. In an
-R string each backslash is doubled again; a raw string (`r"(...)"`) saves
-doing that. Why: Mermaid.
 
 ## Pictures, icons and links
 
@@ -182,8 +189,8 @@ an icon. Why: Mermaid. Run `setup_mermaid2drawml()`.
 
 **Shape links do not survive PDF export.** With `links = "shape"` (the
 default) Word's export to PDF drops the links. Field links
-(`links = "field"`) survive, but they link only shapes that hold text. Why:
-Word.
+(`links = "field"`) survive, but they link only shapes that hold text. A
+linked shape with no text gets no link, and nothing warns you. Why: Word.
 
 ## Page layout
 
@@ -195,6 +202,12 @@ so that everything sits where Mermaid put it.
 rectangle named `mermaid:frame`, as large as the drawing. It keeps Word from
 moving the text and shapes off their places. Do not delete it. Why: Word.
 
+**Landscape and margin sections are always A4.** `body_add_mermaid()` puts a
+landscape diagram, or one with `page_margins_in`, in a section it gives an A4
+page size, whatever size the rest of your document is. Why: choice. For
+another page size, pass `page_width_in` and `page_height_in` and keep the
+diagram in the portrait section.
+
 **A landscape diagram at the end of a document is followed by an empty
 portrait page.** That is how a section change at the end of a document
 behaves. Why: Word. To avoid it, make the whole document landscape with
@@ -204,19 +217,17 @@ behaves. Why: Word. To avoid it, make the whole document landscape with
 
 - **Sequence**: arrowheads are a little longer and narrower than Mermaid's.
 - **Sankey**: crossing links do not darken each other (see gradients).
-- **ZenUML**: comments Mermaid cuts off at the frame are shown whole.
-- **Gantt**: a chart cut off by `useWidth` is shown whole.
 - **Flowchart**: some node shapes are drawn from Mermaid's outline rather than
   a Word preset (see shapes and presets).
-- **Architecture**: icons need the icon packs. Edges that Mermaid runs
-  through labels run through them in Word too.
+- **Architecture**: icons need the icon packs.
 
 ## Mermaid's own faults are kept
 
-The package reproduces what Mermaid drew. It does not correct it. So a
-Venn label that Mermaid prints over another, an architecture edge through a
-label, or a label Mermaid clipped looks the same in Word. Why: Mermaid. Fix
-the diagram's source, or report it to Mermaid.
+The package reproduces what Mermaid drew. It does not correct it. So an
+overlap in Mermaid's drawing looks the same in Word. Examples from Mermaid's
+own documentation: a Venn diagram label printed over another, and
+architecture diagram edges that run through a group's label. Why: Mermaid.
+Fix the diagram's source, or report it to Mermaid.
 
 ## What was checked and what was not
 

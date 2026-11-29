@@ -33,10 +33,16 @@ space, in inches, the diagram may fill (default: A4 portrait with 1 inch
 margins). Each must be one finite positive number.}
 
 \item{font_scale}{Numeric. Multiplies every text size. Values below 1 help
-when \code{word_font_family} is wider than the font Mermaid measured.}
+when \code{word_font_family} is wider than the font Mermaid measured. Shapes
+do not grow with the text, so above 1 labels can leave their shapes.}
 
 \item{word_font_family}{Character. Font for all text. Default \code{NULL}: the
-font the browser used, which is the one the labels were measured in.}
+font the browser used, which is the one the labels were measured in.
+Equations (\verb{$$...$$} formulas) stay in Cambria Math. Whether a label fits
+its shape is decided when the scene is built, from this font and
+\code{font_scale}. If \code{x} is a ready-made scene, it keeps the slack it was
+built with, and a \code{word_font_family} or \code{font_scale} given here does not
+change which labels fit.}
 
 \item{align}{Horizontal alignment of the drawing: \code{"center"}, \code{"left"} or
 \code{"right"}.}
@@ -91,7 +97,8 @@ it is larger; text shrinks with it. Main text below 7 pt signals a
 and parts of the diagram that cannot be drawn as shapes (\verb{<use>}
 elements, pictures the browser could not read, pictures left out with
 \code{embed_images = FALSE}) a \code{mermaid2drawml_unsupported} one, whose \code{tags}
-field names them.
+field names them: \code{"image"} for pictures, \code{"math"} for a formula Word
+could not be given, which is written as plain text.
 
 Pictures and click links need parts of the Word document package that a
 paragraph's XML cannot carry. The XML refers to them by placeholder ids,

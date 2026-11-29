@@ -235,13 +235,15 @@ stop_on_failed_diagram <- function(diagrams, call = rlang::caller_env()) {
   if (failed == 0L) return(invisible(NULL))
   err <- diagrams[[failed]]
   n <- length(diagrams)
-  # The diagram's own classes, so that a caller can still tell a syntax
-  # error from a timeout.
+  # The diagram's own classes and fields (`mermaid_message`, `timeout`), so
+  # that a caller can still tell a syntax error from a timeout and read why.
   own <- setdiff(class(err), c("rlang_error", "error", "condition"))
-  cli::cli_abort(
+  plain <- c("message", "call", "trace", "parent", "body", "rlang", "use_cli_format")
+  fields <- unclass(err)[setdiff(names(err), plain)]
+  rlang::inject(cli::cli_abort(
     c("Could not render diagram {failed} of {n}.", x = "{conditionMessage(err)}"),
-    class = own, call = call
-  )
+    class = own, call = call, !!!fields
+  ))
 }
 
 #' Add one rendered diagram to a document: in a section of its own when it

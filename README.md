@@ -25,8 +25,8 @@ draw icons, and the tidy-tree layout for mindmaps. If you are upgrading from
 an earlier version, run `setup_mermaid2drawml()` again: without the icon
 packs, Mermaid draws a placeholder instead of an icon, and `layout: tidy-tree`
 is not available.
-Rendering tells you when the installed packages do not match the ones this
-version pins.
+Rendering stops with a `mermaid2drawml_setup` error when the installed
+packages do not match the ones this version pins.
 
 ## Usage
 
@@ -52,7 +52,9 @@ Every type Mermaid draws is converted.
 Good:
 
 - **flowchart**: all node shapes (a Word preset where Word has the same
-  figure, otherwise the exact outline), all edge kinds, subgraphs,
+  figure and the label fits it, a freeform with the same outline where the
+  label fits the box but not the preset's text area, otherwise the exact
+  outline), all edge kinds, subgraphs,
   `classDef` / `style` / `linkStyle`, markdown labels, the ELK layout and
   the hand-drawn look (hatching is an approximation; see below).
 - **sequence**, **gantt**, **state**, **gitGraph**, **journey**, **block**,
@@ -102,7 +104,7 @@ Good, with caveats:
   the browser could read them. A remote image needs network access at render
   time; if it could not be read, it is left out with a
   `mermaid2drawml_unsupported` warning. `embed_images = FALSE` leaves all
-  pictures out.
+  pictures out, with the same warning when the diagram has any.
 - **Icons.** `fa:`, `fas:`, `far:`, `fab:` and `logos:` icons and icon nodes are drawn as
   editable shapes named `mermaid:icon:<node id>`. This needs the icon packs
   that `setup_mermaid2drawml()` installs; without them Mermaid draws a
@@ -128,8 +130,9 @@ Give `render_mermaid()` or `mermaid_to_word()` a list of diagrams and they are
 rendered in one launch, so N diagrams cost about one launch instead of N. A
 character vector is still one diagram. A diagram that fails leaves its
 condition in its slot of the result. `body_add_mermaid()` takes a list too:
-it adds the diagrams in order, each as a single call would, and adds nothing
-if one of them failed.
+it adds the diagrams in order, each as a single call would. If one of them
+failed to render, it stops with that diagram's error, which names its position
+("diagram 2 of 3"), before it adds anything. The `timeout` is for each diagram.
 
 ```r
 ds <- mermaid_to_word(list("pie\n  \"a\" : 1", "flowchart LR\n  A --> B"))
@@ -145,6 +148,26 @@ complete. Either:
 - use `body_add_mermaid()`, which adds them and gives a complete document;
 - pass `links = "field"` and `embed_images = FALSE` for self-contained XML; or
 - register the relationships yourself (see `?build_diagram_xml`).
+
+## Known differences
+
+Word draws some things differently from the browser. The most visible:
+
+- A label wider than its figure is a separate text box grouped with it, so
+  move the group, not the shape.
+- Line ends Word cannot draw are small shapes grouped with their line.
+- Gradients with transparency are flattened against white.
+
+The vignette `vignette("known-differences")` lists them all, with the reason
+for each and what you can do.
+
+## Page size
+
+Page sizes are A4. The default space for a diagram is A4 portrait with 1 inch
+margins, and a section the package adds (for a landscape diagram or
+`page_margins_in`) is A4. For another page, such as Letter, pass
+`page_width_in` and `page_height_in`. `vignette("mermaid2drawml")` has the
+details.
 
 ## Not supported or deferred
 

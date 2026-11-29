@@ -78,7 +78,10 @@ The returned `mermaid_word_diagram` object contains:
 - `$xml` — the raw DrawingML XML string ready for `officer::body_add_xml()`
 - `$scene` — what was drawn: `$scene$items` has one row per Word shape or group
 - `$type` — the Mermaid diagram type
-- `$next_id` — the next available shape ID (needed when adding multiple diagrams)
+- `$start_id`, `$next_id` — the drawing's shape ID and the next free one
+  (needed when adding multiple diagrams)
+- `$orientation` — `"portrait"` or `"landscape"`, as resolved
+- `$margins` — the page margins you gave, as a list, or `NULL`
 - `$links`, `$images` — the hyperlinks and pictures the XML refers to (see
   "Building documents yourself")
 
@@ -101,45 +104,62 @@ print(doc, target = "output.docx")
 
 ## Using in R Markdown
 
-In an R Markdown document, place the insertion code in an R chunk. The output
-file must be a Word document (use `output: word_document`):
+`body_add_mermaid()` adds a diagram to an officer document. It cannot add one
+to a document that `rmarkdown::word_document` is building: knitr hands that
+document to pandoc, which has its own copy of the body. Printing an officer
+document from a chunk, for example to `knitr::fig_path(".docx")`, writes a
+separate file, and the knitted document gets no diagram.
 
-```
+What works is to give pandoc the diagram's XML as a raw `openxml` block. The
+chunk needs `results = "asis"`. Ask for self-contained XML with
+`links = "field"` and `embed_images = FALSE`, because pandoc has nowhere to
+put a hyperlink relationship or a picture file:
+
+````
 ---
 output: word_document
 ---
 
-```{r diagram, echo=FALSE}
-library(officer)
+`r ''````{r diagram, echo = FALSE, results = "asis"}
 library(mermaid2drawml)
 
-my_diagram <- "
-flowchart LR
-  A[Input] --> B[Transform] --> C[Output]
-"
+d <- mermaid_to_word(
+  "flowchart LR\n  A[Input] --> B[Transform] --> C[Output]",
+  links = "field", embed_images = FALSE
+)
+cat("```{=openxml}\n", d$xml, "\n```\n", sep = "")
+`r ''````
+````
 
-read_docx() |>
-  body_add_mermaid(my_diagram) |>
-  print(target = knitr::fig_path(".docx"))
-```
-```
+The XML declares its own namespaces, so pandoc can place it in its
+document. We knitted a small document like this with pandoc 3.8.3 and
+rmarkdown, unzipped the .docx, and found the drawing in `word/document.xml`,
+between the paragraphs before and after it, and the file well-formed.
+We did not open the result in Word.
 
-> **Note**: `knitr::fig_path()` generates a unique path per chunk, avoiding
-> collisions when multiple diagrams appear in the same document.
+Two limits. Pictures are left out (with a `mermaid2drawml_unsupported`
+warning when the diagram has any), and links are written as fields, which link
+only shapes that hold text. The diagram is sized for an A4 page with 1 inch
+margins unless you pass `page_width_in` and `page_height_in` (see "Fitting the
+page"). If you call `mermaid_to_word()` more than once in a document, pass each
+call the previous `next_id` as `start_id`.
+
+If you need pictures or shape links, build the document with officer instead:
+make it in an R script with `body_add_mermaid()` and save it with `print()`.
 
 ## Layout and Sizing Options
 
 `mermaid_to_word()` and `body_add_mermaid()` take `max_scale`,
 `page_width_in` and `page_height_in` as named arguments. The other arguments
-below are passed on to `build_diagram_xml()`:
+below are passed on to `build_diagram_xml()`. See "Fitting the page" below for the size and page arguments:
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `page_width_in` | `NULL` | Width (inches) the diagram may fill; default: the content area of the page |
 | `page_height_in` | `NULL` | Height (inches) the diagram may fill; default: the content area of the page |
 | `max_scale` | 1 | Largest size relative to Mermaid's own; `Inf` fills the page |
-| `font_scale` | 1 | Multiplies every text size |
-| `word_font_family` | `NULL` | Font for all text (default: the font Mermaid used) |
+| `font_scale` | 1 | Multiplies every text size. Shapes keep their size, so above 1 labels can leave them |
+| `word_font_family` | `NULL` | Font for all text, except formulas, which stay in Cambria Math (default: the font Mermaid used) |
 | `min_stroke_pt` | 0.75 | Thinnest line drawn, in points |
 | `align` | `"center"` | Horizontal alignment of the drawing |
 | `alt_text` | `NULL` | Alternative text (default: `accDescr` or `accTitle`) |
@@ -155,6 +175,43 @@ diagram <- mermaid_to_word(
   mermaid_config = list(theme = "forest")
 )
 ```
+
+## Fitting the page
+
+A diagram is drawn at Mermaid's own size (96 pixels to the inch), shrunk if it
+does not fit. It shrinks to fit both the width and the height of the space
+it may fill, and keeps its proportions. Text shrinks with it. It is never
+enlarged beyond `max_scale` times Mermaid's size (default 1); `max_scale = Inf`
+lets a small diagram grow to fill the space. The drawing always takes its full
+declared size, including Mermaid's own padding, so a diagram has some white
+space at its edges.
+
+| Argument | What it does |
+|----------|--------------|
+| `orientation` | `"portrait"`, `"landscape"` or `"auto"` (default) |
+| `auto_aspect` | with `"auto"`, the width-to-height ratio above which a diagram counts as wide (default 1.3) |
+| `page_margins_in` | margins in inches: one number, or a named vector with any of `top`, `bottom`, `left`, `right` (the others are 1) |
+| `page_width_in`, `page_height_in` | the space, in inches, the diagram may fill |
+| `max_scale` | the largest size, as a multiple of Mermaid's own |
+
+With `"auto"`, a diagram goes on a landscape page only when it is wide (above
+`auto_aspect`) **and** would not fit the portrait width at the size it is
+drawn. A small wide diagram stays portrait. If you give `page_width_in` or
+`page_height_in`, `"auto"` is portrait and the diagram is fitted to the space
+you gave.
+
+`body_add_mermaid()` puts a landscape diagram, or one with `page_margins_in`,
+in a section of its own. Earlier pages keep their layout.
+
+**Every page size the package assumes is A4.** The default space is A4
+portrait with 1 inch margins (6.27 by 9.69 inches). The content area is worked
+out from an A4 page (8.27 by 11.69 inches), and a section that the package
+adds for a landscape diagram or for its own margins is an A4 section, whatever
+size the rest of your document is. For a Letter document, pass
+`page_width_in = 6.5` and `page_height_in = 9` for 1 inch margins, and expect
+the section of a landscape diagram or one with `page_margins_in` to be A4.
+`mermaid_to_word()` only builds the XML; the section is added by
+`body_add_mermaid()`.
 
 ## Multi-Diagram Documents
 
@@ -193,7 +250,10 @@ of N. A character vector is still one diagram. The result is a list; a diagram
 that fails holds its error condition in its slot. `mermaid_to_word()` numbers
 each diagram's shapes on from the previous one's `next_id`.
 `body_add_mermaid()` takes a list too: it adds the diagrams in order, each as
-a single call would, and adds nothing if one of them failed.
+a single call would. If one of them failed to render, it stops with that
+diagram's error, whose message says which one ("diagram 2 of 3"), before it
+adds anything. The error keeps its class and fields, so
+`e$mermaid_message` still works.
 
 ```{r several}
 ds <- mermaid_to_word(list(
@@ -207,16 +267,25 @@ failed <- vapply(ds, inherits, logical(1), what = "error")
 
 The package's conditions have classes and carry data:
 
-| Condition | Field |
-|-----------|-------|
-| `mermaid2drawml_unsupported` (warning) | `tags`: the parts that could not be drawn |
-| `mermaid2drawml_small_text` (warning) | `points`: the smallest main text size |
-| `mermaid2drawml_syntax_error` | `mermaid_message`: Mermaid's own message |
-| `mermaid2drawml_timeout` | `timeout`: the limit, in seconds |
-| `mermaid2drawml_render_error` | any other failure of the bridge or browser |
+| Condition | When | Field |
+|-----------|------|-------|
+| `mermaid2drawml_unsupported` (warning) | a part of the diagram could not be drawn | `tags`: the parts left out (`"image"`, `"math"` and others) |
+| `mermaid2drawml_small_text` (warning) | most of the text comes out below 7 pt | `points`: the size most of the text is set at |
+| `mermaid2drawml_deprecated` (warning) | you passed an argument of an earlier version (`ast`, `margin_in` and others) | |
+| `mermaid2drawml_syntax_error` | Mermaid cannot parse or draw the diagram | `mermaid_message`: Mermaid's own message |
+| `mermaid2drawml_timeout` | the render ran out of time | `timeout`: the limit, in seconds. When the page itself timed out, also `mermaid_message` |
+| `mermaid2drawml_render_error` | any other failure of the bridge or browser | |
+| `mermaid2drawml_setup` | Node.js or the Node packages are missing or out of date | |
+| `mermaid2drawml_old_node` (warning) | Node.js is older than version 18 | |
+| `mermaid2drawml_incomplete_setup` (warning) | `setup_mermaid2drawml()` finished but a package is missing or at the wrong version | |
+| `mermaid2drawml_bad_input` | `mermaid_code` is an empty list, or `x` is not a render or a scene | |
+| `mermaid2drawml_bad_margins` | `page_margins_in` is not valid, or leaves no room on the page | |
+| `mermaid2drawml_bad_arg` | `page_width_in` or `page_height_in` is not one positive number | |
+| `mermaid2drawml_unknown_arg` | an argument that does not exist | |
+| `mermaid2drawml_officer_api` | the installed officer cannot add links the way the package needs; use `links = "field"` | |
 
-`render_mermaid(timeout = )` limits the whole render, Node and Chrome start-up
-included. `render_mermaid(svg = TRUE)` also keeps the SVG Mermaid drew, in
+`render_mermaid(timeout = )` is a limit for each diagram, Node and Chrome
+start-up included. A list of n diagrams may take n times `timeout` in all. `render_mermaid(svg = TRUE)` also keeps the SVG Mermaid drew, in
 `svg`, to look at when a conversion seems wrong.
 
 ```{r conditions}
@@ -246,10 +315,18 @@ withCallingHandlers(
 Every diagram type Mermaid draws is converted: flowcharts, sequence, class,
 state, entity-relationship, requirement, Gantt, pie, mind map, timeline,
 kanban, XY, quadrant, sankey, architecture, C4 and the others. Flowchart
-node shapes that Word has a preset for (rectangles, rounded rectangles,
-stadiums, diamonds, circles, hexagons, parallelograms, trapezoids,
-cylinders, documents and more) become that preset; the others are drawn
-from their exact outline. The README lists a verdict for each type.
+node shapes that Word has the same figure for (rectangles, rounded
+rectangles, stadiums, diamonds, circles, hexagons, parallelograms,
+trapezoids, cylinders, documents and more) become that Word preset when the
+label fits it. Where the label fits the shape's box but not the preset's text
+area (common for circles, diamonds, hexagons, rounded rectangles,
+parallelograms and trapezoids), the node is a freeform with the same outline
+and the label inside. The lightning bolt, the horizontal cylinder and stacked
+documents are never presets. A subroutine, stored data or display is a preset
+only when its label fits between the preset's inner lines. All the others are
+drawn from their exact outline. The README lists a verdict for each type.
+The page "Known differences" (`vignette("known-differences")`) lists what
+else comes out differently from Mermaid's drawing, and why.
 
 Beyond shapes and text, these are carried over:
 
@@ -263,7 +340,8 @@ Beyond shapes and text, these are carried over:
   `links = "shape"` (default) makes the shape the click target and needs a
   relationship in the document, which `body_add_mermaid()` registers.
   `links = "field"` wraps the text in a `HYPERLINK` field, which is
-  self-contained but links only shapes that hold text. `links = "none"` leaves
+  self-contained but links only shapes that hold text; a linked shape with no
+  text gets no link, and nothing tells you. `links = "none"` leaves
   links out.
 - **Pictures**: image nodes and images in labels are embedded when the browser
   could read them. A remote image needs network access at render time;
@@ -292,21 +370,28 @@ The names show in Word's Selection Pane:
 
 | Name | What it is |
 |------|------------|
+| `mermaid:diagram` | the drawing itself (its name in Word's properties) |
+| `mermaid:frame` | an invisible rectangle as large as the drawing, the first shape; it keeps Word from displacing text and shapes, so leave it |
 | `mermaid:node:<id>` | a node: one shape, or a group of its parts |
 | `mermaid:subgraph:<id>` | a group holding the subgraph's background and members |
+| `mermaid:subgraph_bg:<id>` | the background shape of a subgraph |
 | `mermaid:edge:<a>-<b>` | the line of an edge from node `a` to node `b` |
 | `mermaid:edge_label:<a>:<b>` | that edge's label |
 | `mermaid:edge_group:<a>-<b>` | an edge grouped with its marker shapes |
+| `mermaid:edge_group:<kind>:<id or class>` | the same for a line that is not a flowchart-style edge, such as `mermaid:edge_group:line:msg` |
 | `mermaid:marker:<marker id>` | a line end Word has no end for |
 | `mermaid:group:<id or class>` | parts Mermaid drew inside one element: a legend entry, an actor |
-| `mermaid:icon:<node id>` | an icon, kept apart from its node's outline |
-| `mermaid:image[:<id>]` | an embedded picture |
-| `mermaid:shape` | a shape of a diagram without node data (block, sankey), or a lined cylinder's second arc |
-| `mermaid:frame` | an invisible rectangle as large as the drawing, the first shape; it keeps Word from moving the drawing's contents, so leave it |
+| `mermaid:icon:<node id>` | an icon, kept apart from its node's outline (`mermaid:icon:icon` when it belongs to none) |
+| `mermaid:<kind>[:<id or first class>]` | any other item: `kind` is `shape`, `line`, `text` or `image`, in every diagram type. The tag is the element's id, else its first class, else nothing |
+
+Group names are unique. When a group name would repeat, the later ones end
+in `#2`, `#3` and so on, in the order they come in the drawing. Other names
+may repeat.
 
 Names come from Mermaid's own node and edge data. Block and sankey diagrams
 have none, so their shapes are named generically (`mermaid:shape`,
-`mermaid:group:…`) rather than `mermaid:node:…`. A node Word has no true
+`mermaid:group:…`) rather than `mermaid:node:…`. A lined cylinder's second
+arc is a line of its own named `mermaid:shape`. A node Word has no true
 preset for (a lightning bolt, a horizontal cylinder, stacked documents, and a
 subroutine, stored data or display whose label is too wide for the preset) is
 drawn from Mermaid's outline.
@@ -315,7 +400,8 @@ Line ends are Word's own arrow heads where Word has the figure, sized from
 Mermaid's marker and reaching the node. Ends Word cannot draw (crow's
 feet, hollow triangles and diamonds, crosses, sequence numbers, a circle
 or diamond larger than Word's largest end) are small shapes grouped with
-their line. Boxes crossed by dividers (class, requirement and ER boxes) are
+their line. So is a marker with a fixed angle, and a marker on a line of no
+length, because a Word line end always follows its line. Boxes crossed by dividers (class, requirement and ER boxes) are
 stacks of rectangles, one per compartment.
 
 Text sits inside its shape: click a box and type. Each label keeps
@@ -329,8 +415,10 @@ so is a label wider than its shape (see the limits below).
 To restyle the result, pass these to `mermaid_to_word()` or
 `body_add_mermaid()`:
 
-- `word_font_family` sets one font for all text, and `font_scale`
-  multiplies every text size;
+- `word_font_family` sets one font for all text (formulas stay in Cambria
+  Math), and `font_scale` multiplies every text size. Shapes do not grow with
+  the text, so with `font_scale` above 1, or a font wider than Mermaid's, labels
+  can leave their shapes;
 - `max_scale` lets a small diagram grow to fill the page (`Inf`);
 - `links` and `embed_images` say what happens to links and pictures;
 - `min_stroke_pt` sets the thinnest line drawn;
@@ -380,6 +468,9 @@ picks a free id itself.
 - **Re-wrapping text.** Labels keep Mermaid's line breaks.
 - **Small arrowheads.** Word cannot draw a line end under 4 pt, so on a
   diagram scaled far down the arrowheads look large.
+- **A label that is a separate text box** (one wider than its figure) is
+  grouped with its shape, so it moves with the figure only when you move the
+  group, not the shape alone.
 - **Text wider than its shape's text area.** Word sets a shape's text in the
   shape's text area, which for a circle, diamond, hexagon, rounded
   rectangle, parallelogram or trapezoid is narrower than the shape. A label
@@ -396,3 +487,8 @@ picks a free id itself.
 - **See-through gradients.** Word draws gradient colours opaque, so a
   gradient's transparency is flattened against white, and the gradient is
   drawn beneath the shapes beside it.
+
+## Known differences
+
+Where Word's drawing differs from Mermaid's, and why, is on its own page:
+`vignette("known-differences")`.
