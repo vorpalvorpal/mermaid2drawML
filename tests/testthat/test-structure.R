@@ -782,14 +782,34 @@ test_that("S6b: the same ten points as a polygon prim are two a:paths too", {
   expect_length(custgeom_paths(w), 2L)
 })
 
-test_that("S6b: the cylinder path (top ellipse, then body) is two closed a:paths, one the ellipse", {
+test_that("S6b: the cylinder path (top ellipse, then body) is two a:paths, one the ellipse", {
   w <- s6b_wsp(cyl_d, bbox = cyl_box)
   paths <- custgeom_paths(w)
   expect_length(paths, 2L)
-  expect_true(all(purrr::map_lgl(as.list(paths), s6b_closed)))
   boxes <- purrr::map(as.list(paths), s6b_bbox, wsp = w)
   hit <- purrr::map_lgl(boxes, function(b) all(abs(b - c(0, 0, 100, 10)) <= 0.01))
   expect_equal(sum(hit), 1L, info = paste(purrr::map_chr(boxes, paste, collapse = " "), collapse = " | "))
+  # The ellipse came back to its start: closed. The body ends at the far end
+  # of the cap, and the source did not close it: Word strokes an a:close, so
+  # one there would draw a chord across the cap. The fill closes it unseen.
+  closed <- purrr::map_lgl(as.list(paths), s6b_closed)
+  expect_equal(closed, hit)
+})
+
+test_that("S6b: the same cylinder closed in the source (Z) has both a:paths closed", {
+  w <- s6b_wsp(paste(cyl_d, "Z"), bbox = cyl_box)
+  paths <- custgeom_paths(w)
+  expect_length(paths, 2L)
+  expect_true(all(purrr::map_lgl(as.list(paths), s6b_closed)))
+})
+
+test_that("S6b: an open filled outline that never revisits a vertex gets no a:close", {
+  # an open five-point "U" (not a rectangle, which would be a preset): Word
+  # fills it across its mouth and strokes only the four sides it has
+  w <- s6b_wsp("M20,20 L20,60 L50,70 L80,60 L80,20", bbox = c(20, 20, 60, 50))
+  paths <- custgeom_paths(w)
+  expect_length(paths, 1L)
+  expect_false(s6b_closed(paths[[1]]))
 })
 
 test_that("S6b: evenodd, or no fill, keeps the one a:path", {

@@ -424,8 +424,9 @@ fill_loops <- function(it) {
 #' Walking each sub-path, whenever the current point coincides with a vertex
 #' already on the open chain, the segments since that vertex are cut out as a
 #' loop of their own and the walk carries on from that vertex. What remains
-#' at the end of the sub-path is the last loop (a fill closes it).
-#' @return A list of paths: the loops, closed, in the order they were cut.
+#' at the end of the sub-path is the last loop, closed only if the source
+#' closed the sub-path.
+#' @return A list of paths: the loops, in the order they were cut.
 #' @noRd
 path_loops <- function(path) {
   purrr::list_flatten(purrr::map(subpaths(path), sub_path_loops))
@@ -437,23 +438,26 @@ sub_path_loops <- function(sp) {
     near <- which(hypot(sp$x[chain] - sp$x[i], sp$y[chain] - sp$y[i]) <= .vertex_tol)
     if (length(near) == 0L) return(list(chain = c(chain, i), cut = state$cut))
     k <- max(near)
-    loop <- list(start = chain[k], rows = c(chain[-seq_len(k)], i))
+    loop <- list(start = chain[k], rows = c(chain[-seq_len(k)], i), closed = TRUE)
     list(chain = chain[seq_len(k)], cut = c(state$cut, list(loop)))
   }
   segs <- which(sp$cmd %in% c("L", "C"))
   end <- purrr::reduce(segs, step, .init = list(chain = 1L, cut = list()))
   last <- if (length(end$chain) > 1L) {
-    list(list(start = end$chain[1L], rows = end$chain[-1L]))
+    list(list(start = end$chain[1L], rows = end$chain[-1L], closed = any(sp$cmd == "Z")))
   }
-  purrr::map(c(end$cut, last), function(l) loop_path(sp, l$start, l$rows))
+  purrr::map(c(end$cut, last), function(l) loop_path(sp, l$start, l$rows, l$closed))
 }
 
-# A loop as a path: a moveTo at its start vertex, its segments, a close.
-loop_path <- function(sp, start, rows) {
+# A loop as a path: a moveTo at its start vertex and its segments, closed
+# only if it ends where it starts or the source closed it. Word strokes an
+# a:close, so closing an open loop would draw a chord; it fills an open one
+# across its mouth without drawing that edge.
+loop_path <- function(sp, start, rows, closed) {
   purrr::list_rbind(list(
     path_tbl("M", x = sp$x[start], y = sp$y[start]),
     sp[rows, ],
-    path_tbl("Z")
+    if (closed) path_tbl("Z")
   ))
 }
 
